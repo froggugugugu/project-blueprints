@@ -28,8 +28,8 @@
 | -------- | ---- | ------ |
 | SessionStart | — | `session-start.sh` |
 | UserPromptSubmit | — | `user-prompt-submit.sh` / `scan-harness.sh`(プロンプト中の最初の `$name` を skill 名として判定する) |
-| PreToolUse | Bash | `safety-check.sh`(`--fail-closed`) |
-| PreToolUse | apply_patch | `protect-files.sh`(`--fail-closed`) |
+| PreToolUse | Bash | `safety-check.sh`(`--fail-closed` + `onFailure: block`) |
+| PreToolUse | apply_patch | `protect-files.sh`(`--fail-closed` + `onFailure: block`) |
 | PostToolUse | Bash | `commit-quality.sh` / `verify-gate.sh track` |
 | PostToolUse | apply_patch | `console-warn.sh` / `verify-gate.sh track` |
 | PermissionRequest | — | `permission-denied-log.sh request` |
@@ -49,13 +49,13 @@ Codex のファイル編集は `apply_patch` として届き、パッチ本文�
 この解析はアダプタ独自のもので、Codex 本体の解析と完全に同じである保証は無い。読めない形を止める方向に倒してあるが、秘密情報の保護はフックだけに頼らず、
 権限プロファイルの `deny` と合わせて考える。
 
-### Codex で同じ保証にならない点(公式仕様と実測。2026-11-14 / codex-cli 0.162.1、2026-11-19 に 0.170.0 で再実測)
+### Codex で同じ保証にならない点(公式仕様と実測。2026-11-14 / codex-cli 0.162.1、2026-11-19 に 0.170.0、2026-12-06 に 0.174.0 で再実測)
 
 | 点 | 内容 | 補い方 |
 | --- | --- | --- |
 | フックは信頼するまで動かない | プロジェクトを信頼し、`/hooks` でフックを確認して信頼するまで実行されない。フックを変えるたびに再度の信頼が要る | 信頼前に効くのは rules と権限プロファイル。導入直後に `/hooks` を開く |
 | フックは完全な強制境界ではない | 公式ドキュメントが「有用なガードレールとして扱え」と明記。ホスト側ツール(WebSearch など)はフックを通らない | 例外の無い禁止は rules・権限プロファイル・CI にも置く |
-| フェイルクローズの設定が無い | Claude Code の `onFailure: block` に当たるものが無い | フック本体が無いときはアダプタの `--fail-closed` が止める。アダプタ自体を起動できないとき(git リポジトリではないプロジェクトを、ルート以外のディレクトリから起動した場合など)は素通りする |
+| フェイルクローズは版に依存する | `onFailure: block`(command / mcp_tool フック)は codex-cli 0.173.0 で入った。0.172 以前はこのキーを黙って無視する(0.162.1 の `hooks/list` で実測)。0.173 以降でも SessionEnd・PreModelRequest・PostModelRequest と async フックには付けられず、付けるとそのフックが読み込まれない(0.174.0 で実測) | ブロック系 2 本に `onFailure: block` と `--fail-closed` の両方を付けている。0.173 以降はアダプタ自体を起動できない・タイムアウト・想定外の終了コード(0 と 2 以外)でも止まる。0.172 以前はフック本体が無いときだけアダプタの `--fail-closed` が止め、アダプタ自体を起動できないとき(git リポジトリではないプロジェクトを、ルート以外のディレクトリから起動した場合など)は素通りする |
 | サブエージェント単位の制限が無い | カスタムエージェントは親のサンドボックスと権限を継ぐ。エージェント単位のフックも無い | 読取専用と書込範囲を `.codex/agents/*.toml` の指示文の冒頭に書き下している(強制ではない) |
 | rules は先頭一致だけ | `git push origin main --force` や `<任意> --no-verify` のように、危険なフラグが引数の途中・末尾にある形は書けない | `safety-check.sh` が正規表現で止める |
 | 権限プロファイルは beta | 読み込まれる設定のどこかに `sandbox_mode` があると(`~/.codex/config.toml` や `--sandbox` を含む)旧来の設定が使われ、シークレットの読取禁止が効かなくなる | 個人設定に `sandbox_mode` を書かない。`codex doctor` の `denied-read rules` が 0 でないことを確認する |

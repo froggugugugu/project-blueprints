@@ -28,8 +28,8 @@ From "Hook inventory" onward this document describes the Claude Code settings (`
 | ----- | ------ | ---- |
 | SessionStart | — | `session-start.sh` |
 | UserPromptSubmit | — | `user-prompt-submit.sh` / `scan-harness.sh` (treats the first `$name` in the prompt as the skill name) |
-| PreToolUse | Bash | `safety-check.sh` (`--fail-closed`) |
-| PreToolUse | apply_patch | `protect-files.sh` (`--fail-closed`) |
+| PreToolUse | Bash | `safety-check.sh` (`--fail-closed` + `onFailure: block`) |
+| PreToolUse | apply_patch | `protect-files.sh` (`--fail-closed` + `onFailure: block`) |
 | PostToolUse | Bash | `commit-quality.sh` / `verify-gate.sh track` |
 | PostToolUse | apply_patch | `console-warn.sh` / `verify-gate.sh track` |
 | PermissionRequest | — | `permission-denied-log.sh request` |
@@ -49,13 +49,13 @@ a path has invisible whitespace (NBSP, full-width space, ...) at its edge or a c
 This parser is the adapter's own and is not guaranteed to match Codex's parser exactly. It errs toward stopping anything it cannot read, but secret protection should not rest on hooks alone:
 treat it together with the `deny` entries of the permission profile.
 
-### Where Codex does not give the same guarantee (official spec and measurements, 2026-11-14 / codex-cli 0.162.1; measured again with 0.170.0 on 2026-11-19)
+### Where Codex does not give the same guarantee (official spec and measurements, 2026-11-14 / codex-cli 0.162.1; measured again with 0.170.0 on 2026-11-19 and 0.174.0 on 2026-12-06)
 
 | Point | What happens | How it is covered |
 | --- | --- | --- |
 | Hooks do not run until trusted | They run only after you trust the project and then review and trust the hooks with `/hooks`. Every hook change needs trusting again | Until then only the rules and the permission profile apply. Open `/hooks` right after installing |
 | Hooks are not a complete enforcement boundary | The official docs say to treat them as a useful guardrail. Hosted tools such as WebSearch do not pass through hooks | Put prohibitions with no exceptions in the rules, the permission profile and CI as well |
-| No fail-closed setting | Nothing matches Claude Code's `onFailure: block` | The adapter's `--fail-closed` stops the action when the hook script is missing. When the adapter itself cannot start (for example a project that is not a git repository, started from a directory other than its root) the action goes through |
+| Fail-closed depends on the version | `onFailure: block` (command / mcp_tool hooks) arrived in codex-cli 0.173.0. Version 0.172 and older silently ignore the key (measured with `hooks/list` on 0.162.1). Even on 0.173+ it cannot be set on SessionEnd, PreModelRequest, PostModelRequest or async hooks; setting it there drops that hook (measured on 0.174.0) | Both blocking hooks carry `onFailure: block` and `--fail-closed`. On 0.173+ the action also stops when the adapter itself cannot start, times out or exits with an unexpected code (other than 0 and 2). On 0.172 and older only the adapter's `--fail-closed` stops it, when the hook script is missing; when the adapter itself cannot start (for example a project that is not a git repository, started from a directory other than its root) the action goes through |
 | No per-subagent restriction | A custom agent inherits the parent's sandbox and permissions, and there are no per-agent hooks | Read-only and write-scope constraints are written at the top of the instructions in `.codex/agents/*.toml` (not enforced) |
 | Rules match prefixes only | Dangerous flags in the middle or at the end of the arguments, as in `git push origin main --force` or `<anything> --no-verify`, cannot be expressed | `safety-check.sh` stops them with regular expressions |
 | Permission profiles are beta | If `sandbox_mode` appears anywhere in the loaded config (including `~/.codex/config.toml` or `--sandbox`), the older settings win and the secret-read denial stops applying | Do not set `sandbox_mode` in personal config. Check that `denied-read rules` in `codex doctor` is not 0 |

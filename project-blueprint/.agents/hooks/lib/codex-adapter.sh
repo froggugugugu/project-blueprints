@@ -17,7 +17,8 @@
 #   "$(git rev-parse --show-toplevel)/.agents/hooks/lib/codex-adapter.sh" [--fail-closed] <hook.sh> [args...]
 #
 # --fail-closed: フック本体が見つからないときに exit 2 で止める(ブロック系フック用)。
-#   Codex には Claude Code の `onFailure: "block"` に当たる設定が無いため、ここで代替する。
+#   `.codex/hooks.json` の `onFailure: "block"` は codex-cli 0.173.0 以降でしか効かない(それより前は無視される)ため、
+#   フック本体の欠落はここでも止める。アダプタ自体を起動できない場合は 0.173 以降の onFailure だけが止める。
 #   付けない場合は通過させる(観測系フックが壊れても作業を止めない)。
 # ==============================================================================
 

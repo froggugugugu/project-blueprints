@@ -18,7 +18,8 @@
 #   "$(git rev-parse --show-toplevel)/.agents/hooks/lib/codex-adapter.sh" [--fail-closed] <hook.sh> [args...]
 #
 # --fail-closed: exit 2 when the hook script is missing (for the blocking hooks).
-#   Codex has no setting equivalent to Claude Code's `onFailure: "block"`, so this replaces it.
+#   `onFailure: "block"` in `.codex/hooks.json` only works on codex-cli 0.173.0 and later (older versions ignore it),
+#   so a missing hook script is stopped here as well. When the adapter itself cannot start, only onFailure (0.173+) stops it.
 #   Without the flag the action goes ahead (a broken observation hook must not stop the work).
 # ==============================================================================
 
