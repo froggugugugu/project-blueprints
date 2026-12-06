@@ -35,7 +35,8 @@
           {
             "type": "command",
             "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.agents/hooks/lib/codex-adapter.sh\" --fail-closed safety-check.sh",
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       },
@@ -45,7 +46,8 @@
           {
             "type": "command",
             "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.agents/hooks/lib/codex-adapter.sh\" --fail-closed protect-files.sh",
-            "timeout": 10
+            "timeout": 10,
+            "onFailure": "block"
           }
         ]
       }

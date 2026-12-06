@@ -8,6 +8,26 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed (週次見直し: Claude Code 2.1.333〜2.1.337 / codex-cli 0.173.0〜0.174.0, 2026-12-06)
+
+- **Codex のブロック系フックに `onFailure: "block"` を追加(JP/EN)**: codex-cli 0.173.0 で、Claude Code と同じ `onFailure`
+  (`continue` / `block`)が command / mcp_tool フックに入った(`codex-rs/protocol/src/hooks.rs`)。`.codex/hooks.json` と `hooks.minimal.json` の
+  `safety-check.sh` と `protect-files.sh` に付けた。0.173 以降は、アダプタ自体を起動できない・タイムアウト・0 と 2 以外の終了コードでも操作が止まる
+  (これまでは素通りした)。0.172 以前はこのキーを黙って無視するので(0.162.1 で実測)、フック本体の欠落を止めるアダプタの `--fail-closed` は残した。
+  `guardrails.md` の「Codex で同じ保証にならない点」を「フェイルクローズは版に依存する」に書き直し、ルート `CLAUDE.md`・README・アダプタのコメントも合わせた。
+  フックの内容が変わるため、導入済みのプロジェクトでは `setup.sh --upgrade` のあと Codex の `/hooks` で信頼し直す必要がある。
+- **validator: Codex の `onFailure` を検査(JP/EN 共通)**: これまで「Claude Code 専用のキー」として WARN していたのをやめた。
+  ブロック系 2 本に `onFailure: block` が無ければ WARN、値が `continue` / `block` 以外なら ERROR、SessionEnd・PreModelRequest・PostModelRequest と
+  async フックへの `block` は ERROR にした。0.173 以降はこの組み合わせのフックを警告付きで読み込まない(`codex-rs/hooks/src/engine/discovery.rs`、
+  0.174.0 の app-server `hooks/list` で実測)。
+- **validator: managed 専用キーを 3 つ追加**: `allowedAdminConsoleOrgUUIDs`(v2.1.336)、`disableWindowsBashCommandSplit`(v2.1.335)、
+  `attributionProjectPolicy`(v2.1.305。前回までの突き合わせから漏れていた)。settings-reference の索引(v2.1.337 時点で 255 キー)と既知キーの表を
+  機械的に突き合わせ、ほかに差分が無いことを確かめた。`--test` 92 → 96。
+- **実機で確かめたこと(codex-cli 0.174.0)**: rules の判定(`codex execpolicy check`。`git push` / `npm publish` / `terraform apply` は `prompt`、`ls` は非該当)、
+  `.git` `.agents` `.codex` `.claude/settings.json` の読取専用・`.env` の読取禁止・ネットワーク遮断(`codex sandbox -- <cmd>`)、`codex doctor` の
+  denied-read rules 16、`AGENTS.md`・`developer_instructions`・skill 15 本の読込(`codex debug prompt-input`。0.162.1 / 0.172.0 も同じ 15 本)。
+  0.172.0 から skill のパーサ・hook イベント 14 種に変更が無く、execpolicy と `apply_patch` の差分はリファクタリングだけであること(ソースの差分)。
+
 ### Changed (週次見直し: Claude Code 2.1.330〜2.1.332 / codex-cli 0.172.0, 2026-11-27)
 
 - **validator: `PreSkillShellCommand` を正規のフックイベントに追加**(v2.1.332)。skill の埋め込みシェルコマンド(`` !`cmd` ``)の直前に発火し、
