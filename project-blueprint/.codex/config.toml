@@ -41,6 +41,18 @@ extends = ":workspace"
 [permissions.blueprint.filesystem]
 # Linux / WSL / Windows では deny の glob を起動時に列挙する。その探索の深さ
 glob_scan_max_depth = 4
+# ホーム配下の認証情報(ワークスペースの外)。Claude Code のサンドボックスが v2.1.341 から既定で隠す場所と同じ一覧で、
+# .claude/settings.json の Read(~/...) deny と対にする。0.162.1 / 0.177.4 の `codex sandbox` で読取が止まることを実測した。
+# 存在しないパスを書いても起動は失敗しない。サンドボックス内からの SSH 接続(git over SSH など)もできなくなる
+"~/.ssh" = "deny"
+"~/.aws" = "deny"
+"~/.config/gcloud" = "deny"
+"~/.azure" = "deny"
+"~/.okta" = "deny"
+"~/.vault-token" = "deny"
+"~/.terraform.d/credentials.tfrc.json" = "deny"
+"~/.terraformrc" = "deny"
+"~/.gnupg" = "deny"
 
 [permissions.blueprint.filesystem.":workspace_roots"]
 # ハーネス自体は読取専用にする。公式ドキュメントは「:workspace を継げば .git / .agents / .codex の保護が残る」と
