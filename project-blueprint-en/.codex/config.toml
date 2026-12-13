@@ -41,6 +41,19 @@ extends = ":workspace"
 [permissions.blueprint.filesystem]
 # Linux / WSL / Windows enumerate deny globs at startup. This bounds that scan
 glob_scan_max_depth = 4
+# Credentials under the home directory (outside the workspace). Same list as the locations the Claude Code sandbox hides
+# by default since v2.1.341, paired with the Read(~/...) denies in .claude/settings.json. Measured with `codex sandbox` on
+# 0.162.1 / 0.177.4: reads are refused. A path that does not exist does not break startup. SSH from inside the sandbox
+# (git over SSH, for example) stops working too
+"~/.ssh" = "deny"
+"~/.aws" = "deny"
+"~/.config/gcloud" = "deny"
+"~/.azure" = "deny"
+"~/.okta" = "deny"
+"~/.vault-token" = "deny"
+"~/.terraform.d/credentials.tfrc.json" = "deny"
+"~/.terraformrc" = "deny"
+"~/.gnupg" = "deny"
 
 [permissions.blueprint.filesystem.":workspace_roots"]
 # Keep the harness itself read-only. The official docs say extending :workspace keeps .git / .agents / .codex

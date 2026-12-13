@@ -49,7 +49,10 @@ HOOK_EVENTS = {
     "CwdChanged", "DirectoryAdded", "FileChanged", "WorktreeCreate",
     "WorktreeRemove", "PreCompact", "PostCompact", "PreModelSwitch",
     "PostModelSwitch", "SessionEnd", "Elicitation", "ElicitationResult",
+    "Interrupt",  # v2.1.335。hooks.md のイベント一覧に載ったのを 2026-12-13(v2.1.346)に確認
 }
+# Interrupt では `async` / `asyncRewake` が無視される(hooks.md)。書いても同期で走る
+ASYNC_IGNORED_EVENTS = {"Interrupt"}
 HOOK_TYPES = {"command", "http", "mcp_tool", "prompt", "agent"}
 # `if`(権限ルール構文でフックの発火を絞る)が効くのはツール系イベントだけ。他に書くとフックが一切走らない。
 HOOK_IF_EVENTS = {"PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied",
@@ -130,6 +133,13 @@ REMOVED_SETTINGS = {
     "keybindingFlavor": "v2.1.261 で deprecated になり効果がありません(単語編集のキーは常に readline の流儀)",
     "taskOutputMaxChars": "v2.1.277 で TaskOutput ツールとともに削除されました",
 }
+# settings-reference の索引に 2026-12-13(v2.1.346)時点で増えていたキー。project 側に書いても無視される
+USER_OR_MANAGED_KEYS |= {
+    "customHeadersHelper",            # v2.1.341
+    "sandbox.allowNewRepositories",   # v2.1.346
+    "sandbox.credentials.preset",     # v2.1.341。既定 "standard"(~/.ssh などを隠す)
+}
+MANAGED_ONLY_KEYS |= {"desktopMcpServersListScope"}
 # 旧世代モデル向けの書き方(公式 best-practices「What you can stop doing」)。コードスパン・コードブロックの中は数えない
 # (`CRITICAL` は脆弱性・ライセンスの重大度ラベルとして正当に使うので対象外)
 LEGACY_EMPHASIS_RE = re.compile(r"\b(IMPORTANT|YOU MUST)\b")
@@ -158,6 +168,12 @@ CODEX_PROJECT_IGNORED_KEYS = {
 # 0.170.0 の実測では継がれたが、対応する最小の版が 0.162 なので明示を要求し続ける)
 CODEX_PROTECTED_PATHS = (".git", ".agents", ".codex", ".claude/settings.json")
 CODEX_ADAPTER_REL = ".agents/hooks/lib/codex-adapter.sh"
+# ホーム配下の認証情報の場所。Claude Code のサンドボックスが v2.1.341 から既定で隠す一覧(sandbox-reference
+# 「Credentials hidden by default」)と同じ。ハーネスはサンドボックスを既定で有効にしないので、両エージェントの読取禁止に明示する
+HOME_CREDENTIAL_PATHS = (
+    "~/.ssh", "~/.aws", "~/.config/gcloud", "~/.azure", "~/.okta", "~/.vault-token",
+    "~/.terraform.d/credentials.tfrc.json", "~/.terraformrc", "~/.gnupg",
+)
 CODEX_ADAPTER_RE = re.compile(r"/\.agents/hooks/lib/codex-adapter\.sh\"?\s+(--fail-closed\s+)?([\w.-]+\.sh)")
 # .claude/ に実体を置かないもの(原本は .agents/。Claude Code 用には setup.sh がリンクする)
 SHARED_VIA_LINK = ("skills", "rules")
@@ -396,6 +412,8 @@ def check_hook_handler(where: str, hook: dict, rep: Report, event: str = "") -> 
         val = hook.get(key)
         if val is not None and not isinstance(val, bool):
             rep.error(where, f"`{key}: {val}` は true / false のみ指定できます")
+        elif val is True and key != "once" and event in ASYNC_IGNORED_EVENTS:
+            rep.warn(where, f"`{key}` は {event} では無視されます(同期で走ります。hooks.md)")
     timeout = hook.get("timeout")
     if timeout is not None and (not isinstance(timeout, (int, float)) or timeout <= 0):
         rep.error(where, f"`timeout: {timeout}` は正の秒数である必要があります")
@@ -1289,7 +1307,12 @@ def check_codex_config(root: Path, rep: Report) -> dict[str, object]:
                              "(`extends = \":workspace\"` だけでは、codex-cli 0.162 系で保護が継がれません。0.162.1 実測)")
     if tables.get(f"permissions.{profile}.network", {}).get("enabled") is True:
         rep.warn(where, "権限プロファイルがネットワークを常時許可しています — 外向き通信は都度の確認に任せるのが既定です")
-    return {k: v for k, v in roots_table.items() if v == "deny"}
+    denied = {k: v for k, v in roots_table.items() if v == "deny"}
+    # ホーム配下の認証情報(`"~/.ssh" = "deny"`)はワークスペースの外なので filesystem 直下に書く。
+    # 0.162.1 / 0.177.4 の `codex sandbox` で読取が止まることを実測(2026-12-13)
+    fs_table = tables.get(f"permissions.{profile}.filesystem", {})
+    denied.update({k: v for k, v in fs_table.items() if k.startswith("~/") and v == "deny"})
+    return denied
 
 
 def parse_codex_rules(path: Path, rep: Report) -> list[tuple[list, str]]:
@@ -1394,6 +1417,9 @@ def check_codex_parity(root: Path, codex_deny: dict[str, object], rep: Report) -
         return key[3:] if key.startswith("**/") else key
 
     claude_keys = {k for k in (claude_key(r) for r in perms.get("deny", [])) if k}
+    for key in HOME_CREDENTIAL_PATHS:
+        if key not in claude_keys:
+            rep.warn(str(settings), f"ホーム配下の認証情報 `{key}` が `Read()` deny にありません — サンドボックスを使わない構成では読めてしまいます")
     codex_keys = {codex_key(k) for k in codex_deny}
     config = str(root / ".codex/config.toml")
     for key in sorted(claude_keys - codex_keys):
