@@ -16,6 +16,10 @@ All notable changes to this project will be documented in this file.
   (これまでは素通りした)。0.172 以前はこのキーを黙って無視するので(0.162.1 で実測)、フック本体の欠落を止めるアダプタの `--fail-closed` は残した。
   `guardrails.md` の「Codex で同じ保証にならない点」を「フェイルクローズは版に依存する」に書き直し、ルート `CLAUDE.md`・README・アダプタのコメントも合わせた。
   フックの内容が変わるため、導入済みのプロジェクトでは `setup.sh --upgrade` のあと Codex の `/hooks` で信頼し直す必要がある。
+- **`codex-adapter.sh`: `--fail-closed` でフックの異常終了も止める(JP/EN)**: これまでは `apply_patch` をファイルごとに検査する途中で
+  ブロック系フックが 0 / 2 以外で終わっても(クラッシュ)、終了コードを握りつぶして編集を通していた。`onFailure: block` はアダプタの終了コードしか
+  見ないので、0.173 以降でもこの経路は素通りだった。`--fail-closed` のときは 0 / 2 以外をすべて exit 2 にする(Bash の経路・jq が無い経路も同じ。
+  0.172 以前でも効く)。観測系フックはこれまでどおり作業を止めない。`--hooks` に 6 件追加(260 → 266)。
 - **validator: Codex の `onFailure` を検査(JP/EN 共通)**: これまで「Claude Code 専用のキー」として WARN していたのをやめた。
   ブロック系 2 本に `onFailure: block` が無ければ WARN、値が `continue` / `block` 以外なら ERROR、SessionEnd・PreModelRequest・PostModelRequest と
   async フックへの `block` は ERROR にした。0.173 以降はこの組み合わせのフックを警告付きで読み込まない(`codex-rs/hooks/src/engine/discovery.rs`、

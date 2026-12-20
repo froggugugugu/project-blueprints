@@ -20,6 +20,7 @@
 # --fail-closed: exit 2 when the hook script is missing (for the blocking hooks).
 #   `onFailure: "block"` in `.codex/hooks.json` only works on codex-cli 0.173.0 and later (older versions ignore it),
 #   so a missing hook script is stopped here as well. When the adapter itself cannot start, only onFailure (0.173+) stops it.
+#   A hook that ends with anything other than 0 (allow) or 2 (block) has crashed without finishing its check, so that is stopped with exit 2 too.
 #   Without the flag the action goes ahead (a broken observation hook must not stop the work).
 # ==============================================================================
 
@@ -44,6 +45,15 @@ give_up() {
         exit 2
     fi
     exit 0
+}
+
+# --fail-closed: a hook that ends with anything other than 0 / 2 crashed before finishing its check, so stop. Without the flag the exit code is returned as is
+finish() {
+    if [[ $FAIL_CLOSED -eq 1 && $1 -ne 0 && $1 -ne 2 ]]; then
+        echo "codex-adapter: the blocking hook (${HOOK}) ended with unexpected exit code $1. The action was stopped because it could not be checked" >&2
+        exit 2
+    fi
+    exit "$1"
 }
 
 # Accept a bare file name only (a path separator must not run anything outside .agents/hooks/)
@@ -79,7 +89,7 @@ if ! command -v jq &>/dev/null; then
         exit 2
     fi
     run_hook "$INPUT" "$@"
-    exit $?
+    finish $?
 fi
 
 SID="$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null || true)"
@@ -153,11 +163,19 @@ if [[ "$TOOL" == "apply_patch" ]]; then
                 *)  abs="$CWD/$rel" ;;
             esac
             one="$(printf '%s' "$INPUT" | jq -c --arg p "$abs" '.tool_name = "Edit" | .tool_input = ((.tool_input // {}) + {file_path: $p})' 2>/dev/null)"
-            [[ -n "$one" ]] || continue
+            if [[ -z "$one" ]]; then
+                # An input that cannot be converted cannot be handed to the hook. A blocking hook must not let an unchecked edit through
+                [[ $FAIL_CLOSED -eq 1 ]] && finish 1
+                continue
+            fi
             out="$(run_hook "$one" "$@")"
             rc=$?
             if [[ $rc -eq 2 ]]; then
                 exit 2
+            fi
+            # Swallowing a crash (anything other than 0 / 2) of a blocking hook would let an edit to an unchecked file through
+            if [[ $FAIL_CLOSED -eq 1 && $rc -ne 0 ]]; then
+                finish "$rc"
             fi
             ctx="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null || true)"
             if [[ -n "$ctx" ]]; then
@@ -186,4 +204,4 @@ fi
 if [[ -n "$OUT" ]]; then
     printf '%s\n' "$OUT"
 fi
-exit $RC
+finish $RC
