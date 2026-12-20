@@ -8,6 +8,32 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`/limit-resume` skill(JP/EN)**: サブスクの使用上限(5 時間・週次)に当たったら解除時刻まで待ち、タスクキューの続きを無人で回すランナーを足した。
+  ランナー本体は `.agents/skills/limit-resume/scripts/limit_resume.py`(標準ライブラリのみ。日英で同一ファイル)。上限メッセージから解除時刻を読み取り
+  (エポック秒・`resets 3pm (TZ)`・`resets Mon 10am`・`resets Nov 28, 10am`・`try again in 2 hours` など)、読めなければ 15 分から倍々で待つ。
+  中断したセッションを Claude Code は `--resume`、Codex は `codex exec resume`(`--json` の `thread_id`)で続ける。状態は `testreport/limit-resume/` に残り、同じコマンドで再開でき、
+  `STOP` ファイルで待機中でも止まる。`--permission-mode bypassPermissions` は拒否し、API キー(`ANTHROPIC_API_KEY`、Codex は `CODEX_API_KEY` / `OPENAI_API_KEY`
+  と `codex login status` の API キーログイン)があると、API 課金になるため `--allow-api-key` が無い限り起動しない。上限かどうかは CLI のエラー本文だけで判定し、モデルの回答は使わない(「rate limit を実装する」タスクの失敗を上限と誤認して待ち続けないため)。待機は壁時計で測る(macOS の monotonic はスリープ中に進まない)。skill はキューの整形・課金と許可の確認・dry-run までを行い、ランナーはセッションの外でユーザーが起動する。
+  手動起動のみ(`disable-model-invocation: true` + `agents/openai.yaml`)。Codex で同じ保証にならない点は `guardrails.md` に追記。
+- **`scripts/test_limit_resume.py` / `validate-harness.sh --limit-resume`**: 偽の `claude` / `codex` で「上限 → 待機 → セッション再開 → 完了」「STOP で停止」
+  「再実行で done を飛ばす」を通し、解除時刻の読み取り 10 形・回答文による上限の誤判定・Codex の課金チェック・日英ミラーの同一性を検査する(47 件)。CI に追加。
+- **`/limit-resume` のマージ前レビューで直した点(JP/EN)**:
+  - skill の `allowed-tools` を、末尾が `--dry-run` / `--status` のランナー呼び出しに絞り、`tail *` を外した(`runs.jsonl` は Read で読む)。これまでの
+    `limit_resume.py *` と `tail *` は、`--notify-cmd` 経由の任意コマンドや、セッション内からの本番起動(`--allow-api-key` 付きも)まで確認なしで通していた。
+  - `state.json` のセッション ID と CLI が返すセッション ID を形で検証し、合わないものは `--resume` に渡さない。`state.json` はエージェントが書ける場所にあり、
+    `--dangerously-skip-permissions` のような値を仕込むと次回の起動で引数に入った。`--model` の値も同じ理由で検証する。
+  - 過去の解除時刻(エポック秒)が返ると待機なしで連続起動していたのを、バックオフで待つようにした。上限待ちは 1 タスク 120 回で打ち切る(`--max-limit-waits`)。
+    `context limit reached` と「429 ms」のような数字を上限と読まない。解除時刻が 30 分以内に過ぎたばかりなら、翌日・翌週へ繰り上げずバックオフで待つ。
+  - 従量課金の検出に `ANTHROPIC_AUTH_TOKEN` / `ANTHROPIC_BASE_URL` / `CLAUDE_CODE_USE_BEDROCK` / `_VERTEX` / `_FOUNDRY` を足した。`--dry-run` は `NG:` があれば 2 を返す。
+  - キュー: コードフェンス内の `## ` を見出しにしない。id に使えない `## ` 見出しはエラーで止める(本文の小見出しが別タスクとして無人実行されていた)。
+    同じ id で本文を書き換えたタスクは `pending` に戻す(前回の `done` のまま黙って飛ばしていた)。
+  - `failed` にしたタスクのセッションを `--retry-failed` で引き継がない。壊れた `state.json` は分かるメッセージで終了する。同じ状態ディレクトリでの二重起動を拒否する。
+    タイムアウト・Ctrl-C のときはエージェントのプロセスグループごと止め、タイムアウトを `runs.jsonl` に残す。
+  - テストを 27 → 47 件に増やし、安全策を `main()` 経由で検査する(危険なフラグが引数に無いこと、改ざんされたセッション ID、二重起動、打ち切りなど)。
+- skill 数を 17 → 18、evals 34 → 36・assertions 128 → 137 に更新(README・サイト・`setup.sh` のヘルプ・ルート `CLAUDE.md`)。
+
 ### Changed (週次見直し: Claude Code 2.1.347〜2.1.353 / codex-cli 0.178.0〜0.179.0, 2026-12-20)
 
 - **`config-guard.sh`: user settings の `disableAllHooks: true` もセッションへの適用を止める**(JP/EN)。v2.1.353 から
