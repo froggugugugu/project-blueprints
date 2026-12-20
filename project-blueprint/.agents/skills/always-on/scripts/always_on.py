@@ -848,28 +848,57 @@ def init_memory(memory_dir: Path) -> list[str]:
     return created
 
 
-HELP_EPILOG = t("""はじめかた(プロジェクトのルートで実行する):
-  1. init      メモリの雛形を作り、output/always-on/memory/instructions.md に任せる範囲を書く
-  2. run --dry-run   事前チェック。NG: が出なくなるまで直す
-  3. start     常駐させる(出力は testreport/always-on/runner.log)
-  4. send "<依頼>"   依頼を入れる。status で状況、outbox で報告を読む
+_C = f"python3 {SCRIPT_REL}"
+HELP_EPILOG = t(f"""そのまま貼り付けて使えるコマンド(プロジェクトのルートで実行する):
 
-止める・再開する:
-  stop         現在のランが終わり次第止まる(--now は実行中のランも止める)。受信箱・タイマー・メモリは残る
-  resume       止めた続きから始める(stop のあとは start ではなく resume を使う)
+  はじめに 1 回
+    {_C} init
+        → output/always-on/memory/instructions.md に任せる範囲を書く
+    {_C} run --dry-run
+        → NG: が出なくなるまで直す
 
-各コマンドの説明: <コマンド> --help""",
-                """Getting started (run from the project root):
-  1. init      create the memory skeleton, then write what you delegate in output/always-on/memory/instructions.md
-  2. run --dry-run   preflight; fix every NG: line
-  3. start     keep the runner up in the background (output goes to testreport/always-on/runner.log)
-  4. send "<request>"   queue a request; `status` shows progress, `outbox` shows reports
+  ふだん使う
+    {_C} start
+    {_C} send "ここに依頼を書く"
+    {_C} status
+    {_C} outbox --ack
+    {_C} answer <id> "ここに回答を書く"
 
-Stopping and resuming:
-  stop         stops once the run in progress ends (--now also stops that run). Inbox, timers and memory are kept
-  resume       picks up where it stopped (after stop, use resume rather than start)
+  止める・再開する(受信箱・タイマー・メモリは残る)
+    {_C} stop
+    {_C} stop --now
+    {_C} resume
 
-Help for one command: <command> --help""")
+  短い名前で呼ぶ(シェルに 1 回貼る。~/.zshrc に書けば次回以降も使える)
+    alias ao='{_C}'
+        → 以後は ao start / ao send "..." / ao status / ao stop / ao resume
+
+各コマンドの説明: {_C} <コマンド> --help""",
+                f"""Commands you can paste as they are (run from the project root):
+
+  Once, at the beginning
+    {_C} init
+        -> write what you delegate in output/always-on/memory/instructions.md
+    {_C} run --dry-run
+        -> fix every NG: line
+
+  Day to day
+    {_C} start
+    {_C} send "your request here"
+    {_C} status
+    {_C} outbox --ack
+    {_C} answer <id> "your answer here"
+
+  Stopping and resuming (inbox, timers and memory are kept)
+    {_C} stop
+    {_C} stop --now
+    {_C} resume
+
+  A short name (paste once into the shell; put it in ~/.zshrc to keep it)
+    alias ao='{_C}'
+        -> then: ao start / ao send "..." / ao status / ao stop / ao resume
+
+Help for one command: {_C} <command> --help""")
 
 
 def add_run_options(run: argparse.ArgumentParser) -> None:

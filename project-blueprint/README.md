@@ -633,7 +633,17 @@ project-blueprint/
 
 補助スキル（パイプライン外・オンデマンド起動）: `/ui-ux-design`, `/hig-compliance`, `/design-system-audit`, `/adr`, `/review-fix`, `/harness-refine`, `/limit-resume`
 
-追加機能（既定では入らない）: `/always-on` — 常駐するランナーが、依頼・タイマー・要件メモ・PR のコメントや CI 失敗・PROGRESS.md をきっかけに短いランを起こし続ける。`bash setup.sh <dir> --with always-on`（導入済みなら `--upgrade --with always-on`）で入れ、`python3 .agents/skills/always-on/scripts/always_on.py` を引数なしで実行すると、始め方・止め方・再開の仕方が表示される
+追加機能（既定では入らない）: `/always-on` — 常駐するランナーが、依頼・タイマー・要件メモ・PR のコメントや CI 失敗・PROGRESS.md をきっかけに短いランを起こし続ける。`bash setup.sh <dir> --with always-on`（導入済みなら `--upgrade --with always-on`）で入れ、`python3 .agents/skills/always-on/scripts/always_on.py` を引数なしで実行すると、貼り付けて使えるコマンドの一覧が表示される
+
+```bash
+python3 .agents/skills/always-on/scripts/always_on.py init                      # はじめに 1 回(instructions.md に任せる範囲を書く)
+python3 .agents/skills/always-on/scripts/always_on.py start                     # 始める
+python3 .agents/skills/always-on/scripts/always_on.py send "ここに依頼を書く"   # 依頼する
+python3 .agents/skills/always-on/scripts/always_on.py status                    # 状況と次の一手
+python3 .agents/skills/always-on/scripts/always_on.py stop                      # 止める
+python3 .agents/skills/always-on/scripts/always_on.py resume                    # 続きから再開する
+alias ao='python3 .agents/skills/always-on/scripts/always_on.py'                # 短い名前で呼ぶ(以後 ao start / ao send "..." / ao stop)
+```
 
 ---
 

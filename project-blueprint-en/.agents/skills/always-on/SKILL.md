@@ -79,7 +79,45 @@ Work through these in order.
 
 ## Usage
 
-With `A=.agents/skills/always-on/scripts/always_on.py`, run from the project root. Running it with no arguments or with `--help` prints the same steps (per-command help: `python3 $A <command> --help`).
+From the project root, paste the commands below as they are. Running it with no arguments (`python3 .agents/skills/always-on/scripts/always_on.py`) prints the same list.
+
+```bash
+# Once, at the beginning
+python3 .agents/skills/always-on/scripts/always_on.py init
+python3 .agents/skills/always-on/scripts/always_on.py run --dry-run
+
+# Start / see where things stand
+python3 .agents/skills/always-on/scripts/always_on.py start
+python3 .agents/skills/always-on/scripts/always_on.py status
+
+# Ask for something (change only what is inside "...")
+python3 .agents/skills/always-on/scripts/always_on.py send "your request here"
+
+# Read reports / answer a question (<id> is shown by status)
+python3 .agents/skills/always-on/scripts/always_on.py outbox --ack
+python3 .agents/skills/always-on/scripts/always_on.py answer <id> "your answer here"
+
+# Ask on a schedule / once, later
+python3 .agents/skills/always-on/scripts/always_on.py timer add --every 24h "your request here"
+python3 .agents/skills/always-on/scripts/always_on.py timer add --in 2h "your request here"
+python3 .agents/skills/always-on/scripts/always_on.py timer list
+
+# Stop / stop at once / pick up where it stopped
+python3 .agents/skills/always-on/scripts/always_on.py stop
+python3 .agents/skills/always-on/scripts/always_on.py stop --now
+python3 .agents/skills/always-on/scripts/always_on.py resume
+
+# See what happened
+python3 .agents/skills/always-on/scripts/always_on.py logs
+```
+
+To avoid typing that every time, give it a short name (paste once into the shell; put it in `~/.zshrc` to keep it). After that: `ao start` / `ao send "..."` / `ao status` / `ao stop` / `ao resume`.
+
+```bash
+alias ao='python3 .agents/skills/always-on/scripts/always_on.py'
+```
+
+In the table below, `$A` stands for `.agents/skills/always-on/scripts/always_on.py`.
 
 | To | Command | Notes |
 | -- | ------- | ----- |

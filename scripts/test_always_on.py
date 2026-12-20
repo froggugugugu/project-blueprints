@@ -726,6 +726,23 @@ class Help(Base):
         text = self.out.getvalue()
         for word in ("init", "start", "send", "status", "stop", "resume", "--dry-run", "--help"):
             self.assertIn(word, text)
+        # そのまま貼り付けられる完全なコマンドと、短い名前の付け方が出る
+        for cmd in ("init", "run --dry-run", "start", "status", "stop", "stop --now", "resume", 'send "'):
+            self.assertIn(f"python3 {ao.SCRIPT_REL} {cmd}", text)
+        self.assertIn(f"alias ao='python3 {ao.SCRIPT_REL}'", text)
+
+    def test_pasted_commands_from_the_skill_are_accepted(self) -> None:
+        # SKILL.md の貼り付け用ブロックのコマンドが、実際のパーサで通ること(日英とも)
+        import shlex
+        for mirror in ("project-blueprint", "project-blueprint-en"):
+            body = (REPO / mirror / ".agents/skills/always-on/SKILL.md").read_text(encoding="utf-8")
+            block = body.split("```bash\n", 1)[1].split("```", 1)[0]
+            lines = [x for x in block.splitlines() if x.startswith("python3 ")]
+            self.assertGreaterEqual(len(lines), 14, mirror)
+            for line in lines:
+                words = shlex.split(line.replace("<id>", "abc12345"))
+                self.assertEqual(words[:2], ["python3", ao.SCRIPT_REL], line)
+                ao.build_parser().parse_args(words[2:])  # 受け付けない引数なら SystemExit
 
     def test_every_command_and_option_has_help(self) -> None:
         parser = ao.build_parser()

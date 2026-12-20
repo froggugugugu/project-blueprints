@@ -79,7 +79,45 @@ team(`TEAM_PJM.md` など)との違い: team は 1 つのセッションの中�
 
 ## 使い方
 
-`A=.agents/skills/always-on/scripts/always_on.py` として、プロジェクトのルートで実行する。引数なしか `--help` で同じ手順が読める(コマンドごとの説明は `python3 $A <コマンド> --help`)。
+プロジェクトのルートで、下のコマンドをそのまま貼り付けて実行する。同じ一覧は引数なし(`python3 .agents/skills/always-on/scripts/always_on.py`)でも表示される。
+
+```bash
+# はじめに 1 回
+python3 .agents/skills/always-on/scripts/always_on.py init
+python3 .agents/skills/always-on/scripts/always_on.py run --dry-run
+
+# 始める / 状況を見る
+python3 .agents/skills/always-on/scripts/always_on.py start
+python3 .agents/skills/always-on/scripts/always_on.py status
+
+# 依頼する("..." の中だけ書き換える)
+python3 .agents/skills/always-on/scripts/always_on.py send "ここに依頼を書く"
+
+# 報告を読む / 質問に答える(<id> は status に出る)
+python3 .agents/skills/always-on/scripts/always_on.py outbox --ack
+python3 .agents/skills/always-on/scripts/always_on.py answer <id> "ここに回答を書く"
+
+# 定期的に頼む / 一度だけあとで頼む
+python3 .agents/skills/always-on/scripts/always_on.py timer add --every 24h "ここに依頼を書く"
+python3 .agents/skills/always-on/scripts/always_on.py timer add --in 2h "ここに依頼を書く"
+python3 .agents/skills/always-on/scripts/always_on.py timer list
+
+# 止める / すぐ止める / 続きから再開する
+python3 .agents/skills/always-on/scripts/always_on.py stop
+python3 .agents/skills/always-on/scripts/always_on.py stop --now
+python3 .agents/skills/always-on/scripts/always_on.py resume
+
+# 経過を見る
+python3 .agents/skills/always-on/scripts/always_on.py logs
+```
+
+毎回この長さを打たなくて済むよう、短い名前を付けられる(シェルに 1 回貼る。`~/.zshrc` に書けば次回以降も使える)。以後は `ao start` / `ao send "..."` / `ao status` / `ao stop` / `ao resume` で呼べる。
+
+```bash
+alias ao='python3 .agents/skills/always-on/scripts/always_on.py'
+```
+
+下の表の `$A` は `.agents/skills/always-on/scripts/always_on.py` のこと。
 
 | したいこと | コマンド | 補足 |
 | ---------- | -------- | ---- |
