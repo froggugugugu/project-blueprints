@@ -707,11 +707,17 @@ class Runner:
         if question is not None:
             (self.store.pending / f"{batch[0][1].get('question')}.json").unlink(missing_ok=True)
         # このランが見た中で最も信頼度の低いイベントに合わせる。外部イベントを含むランの確認・メモは外部由来として残す
-        trust = min((ev["trust"] for _, ev in batch), key=lambda x: TRUST_RANK.get(x, 0))
+        trusts = [ev["trust"] for _, ev in batch]
+        depths = [ev.get("depth") if isinstance(ev.get("depth"), int) else 0 for _, ev in batch if ev.get("source") == "timer"]
+        if question is not None:
+            # 回答で続けるランは、質問を出したランが見たものも引き継ぐ(利用者の回答で外部由来の印が消えないように)。
+            # 質問の記録に由来が無い・読めないときは外部扱いにする
+            trusts.append(question.get("trust") if question.get("trust") in TRUST_RANK else "external")
+            depths.append(question.get("depth") if isinstance(question.get("depth"), int) else MAX_FOLLOWUP_DEPTH)
+        trust = min(trusts, key=lambda x: TRUST_RANK.get(x, 0))
         external = trust == "external"
         apply_memory(self.store.memory, rep["memory"], tainted=external)
-        depth = max((ev.get("depth") if isinstance(ev.get("depth"), int) else 0) for _, ev in batch if ev.get("source") == "timer") + 1 \
-            if any(ev.get("source") == "timer" for _, ev in batch) else 1
+        depth = max(depths) + 1 if depths else 1
         if depth <= MAX_FOLLOWUP_DEPTH:  # 確認が確認を予約し続ける連鎖は、深さで打ち切る
             for f in rep["followups"]:
                 self.store.add_timer(f["prompt"], self.clock() + dt.timedelta(seconds=f["after_sec"]), None, origin="agent",
@@ -722,7 +728,8 @@ class Runner:
             qid = uuid.uuid4().hex[:8]
             write_atomic(self.store.pending / f"{qid}.json", json.dumps({
                 "id": qid, "question": rep["question"], "session_id": r.session_id if lr.valid_session_id(r.session_id) else None,
-                "asked": self.clock().isoformat(timespec="seconds"), "events": [ev["id"] for _, ev in batch]}, ensure_ascii=False, indent=2))
+                "asked": self.clock().isoformat(timespec="seconds"), "events": [ev["id"] for _, ev in batch],
+                "trust": trust, "depth": depth - 1}, ensure_ascii=False, indent=2))
             self.store.enqueue_message("question", rep["question"] + "\n" + t(f"回答: python3 {SCRIPT_REL} answer {qid} \"<回答>\"", f"Answer with: python3 {SCRIPT_REL} answer {qid} \"<answer>\""))
         if rep["notify"]:
             self.store.enqueue_message("report", rep["notify"])
@@ -1074,6 +1081,18 @@ def start_background(a: argparse.Namespace, store: Store, run_args: list[str]) -
     return 1
 
 
+def is_runner_pid(pid) -> bool:
+    """pid が always_on.py の run を実行しているプロセスかを、コマンドラインで確かめる。確かめられなければ False。"""
+    if not isinstance(pid, int) or isinstance(pid, bool) or pid <= 1 or pid == os.getpid():
+        return False
+    try:
+        out = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return False
+    words = out.split()
+    return any(Path(w).name == Path(__file__).name for w in words) and "run" in words
+
+
 def cmd_stop(store: Store, now: bool, wait: float) -> int:
     store.dir.mkdir(parents=True, exist_ok=True)
     store.stop_file.touch()
@@ -1083,11 +1102,15 @@ def cmd_stop(store: Store, now: bool, wait: float) -> int:
         return 0
     if now:
         pid = read_json(store.runner_path, {}).get("pid")
-        if isinstance(pid, int) and pid > 1:
+        # 状態ファイルはエージェントも書ける場所にある。記録された pid が本当にこのランナーであることを確かめてから止める
+        if is_runner_pid(pid):
             try:
                 os.kill(pid, signal.SIGTERM)  # ランナーは実行中のランをプロセスグループごと止めてから終わる
             except (ProcessLookupError, PermissionError):
                 pass
+        else:
+            print(t("記録された pid がこのランナーのものと確認できないため、シグナルは送りません(現在のランが終わり次第止まります)",
+                    "the recorded pid could not be confirmed as this runner, so no signal is sent (it stops once the run in progress ends)"), file=sys.stderr)
     deadline = time.monotonic() + max(0.0, wait)
     while time.monotonic() < deadline:
         if not store.running():

@@ -79,6 +79,8 @@ if "ALWAYS_FAIL" in prompt:
     finish("tests failed", error=True)
 if "ASK_ME" in prompt and "回答(利用者)" not in prompt and "Answer (user)" not in prompt:
     finish(block(question="main に直接入れてよいですか?"))
+if "NOTE_AND_CHECK" in prompt:
+    finish(block(notify="", memory=[{"file": "notes/prefs.md", "append": "外部の話を覚えた"}], followups=[{"after_minutes": 30, "prompt": "あとで見る"}]))
 if "FOLLOWUP" in prompt:
     finish(block(notify="", followups=[{"after_minutes": 1, "prompt": "CI を見る"}, {"after_minutes": 999999, "prompt": "遠い"}] + [{"after_minutes": 30, "prompt": "x"}] * 9))
 if "MEMORY" in prompt:
@@ -330,6 +332,31 @@ class Memory(Base):
         self.clock_now += dt.timedelta(days=31)
         self.store.fire_due_timers()
         self.assertTrue(all(ev["trust"] == "external" for _, ev in self.store.pending_events()))
+
+    def test_answer_does_not_launder_external_provenance(self) -> None:
+        # 外部イベントを含むランが質問し、利用者が答えて続いたランも、外部由来として扱う
+        self.store.add_event("github", "ASK_ME", trust="external")
+        self.assertEqual(self.runner().loop(), 0)
+        qpath = next(self.store.pending.glob("*.json"))
+        self.assertEqual(json.loads(qpath.read_text())["trust"], "external")
+        self.store.add_event("answer", "NOTE_AND_CHECK", trust="user", question=qpath.stem)
+        self.assertEqual(self.runner().loop(), 0)
+        self.assertTrue(all(line.startswith(ao.EXTERNAL_MARK) for line in (self.memory / "notes" / "prefs.md").read_text().splitlines()))
+        self.assertTrue(self.store.load_timers())
+        self.assertTrue(all(x["trust"] == "external" for x in self.store.load_timers()))
+
+    def test_question_without_provenance_is_treated_as_external(self) -> None:
+        self.store.add_event("user", "ASK_ME", trust="user")
+        self.assertEqual(self.runner().loop(), 0)
+        qpath = next(self.store.pending.glob("*.json"))
+        q = json.loads(qpath.read_text())
+        self.assertEqual(q["trust"], "user")
+        q.pop("trust"); q.pop("depth")
+        qpath.write_text(json.dumps(q))
+        self.store.add_event("answer", "NOTE_AND_CHECK", trust="user", question=qpath.stem)
+        self.assertEqual(self.runner().loop(), 0)
+        self.assertTrue(all(line.startswith(ao.EXTERNAL_MARK) for line in (self.memory / "notes" / "prefs.md").read_text().splitlines()))
+        self.assertEqual(self.store.load_timers(), [])  # 深さも分からないので、確認は予約しない
 
     def test_followup_chain_is_cut_off(self) -> None:
         r = self.runner()
@@ -662,6 +689,28 @@ class Lifecycle(Base):
             return False
         self.assertTrue(self.wait_for(gone), "止めたあともエージェントの子プロセスが残っている")
         self.assertEqual(len(self.store.pending_events()), 1)             # 実行中だったイベントは受信箱に残り、再開でやり直す
+
+    def test_stop_now_does_not_signal_an_unrelated_pid(self) -> None:
+        import subprocess
+        self.assertEqual(self.main("start", *self.FAST), 0)
+        self.assertEqual(self.main("send", "HANG"), 0)
+        self.assertTrue(self.wait_for(lambda: (self.tmp / "grandchild.pid").exists()))
+        real = json.loads(self.store.runner_path.read_text())
+        self.assertTrue(ao.is_runner_pid(real["pid"]))
+        bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        try:
+            self.assertFalse(ao.is_runner_pid(bystander.pid))
+            self.assertFalse(ao.is_runner_pid(os.getpid()))
+            self.assertFalse(ao.is_runner_pid("1"))
+            # 状態ファイルの pid を書き換えられても、無関係なプロセスにはシグナルを送らない
+            self.store.runner_path.write_text(json.dumps(dict(real, pid=bystander.pid)))
+            self.assertEqual(self.main("stop", "--now", "--wait", "1"), 0)
+            self.assertIsNone(bystander.poll())
+            self.assertTrue(self.store.running())
+        finally:
+            bystander.kill()
+            bystander.wait()
+            self.store.runner_path.write_text(json.dumps(real))
 
     def test_start_refuses_when_not_ready(self) -> None:
         (self.memory / "instructions.md").unlink()
