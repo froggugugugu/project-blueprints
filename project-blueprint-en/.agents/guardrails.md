@@ -15,7 +15,7 @@ From "Hook inventory" onward this document describes the Claude Code settings (`
 | Layer 0 sandbox | Optional (`sandbox`) | On by default. The `blueprint` permission profile in `.codex/config.toml` (writes limited to the workspace, network confirmed per request) |
 | Layer 1 hooks | `hooks` in `.claude/settings.json` | `.codex/hooks.json`, calling the same scripts through `.agents/hooks/lib/codex-adapter.sh` |
 | Layer 2 deny / ask | `permissions.deny` / `ask` | `forbidden` / `prompt` in `.codex/rules/default.rules` |
-| Layer 2 secret-read denial | `Read()` deny | `deny` entries in the permission profile (the same 16 targets) |
+| Layer 2 secret-read denial | `Read()` deny | `deny` entries in the permission profile (the same 25 targets: 16 inside the workspace + 9 home-directory credential locations) |
 | Layer 3 personal allow | `.claude/settings.local.json` | `~/.codex/config.toml` and `~/.codex/rules/` (never in the repository) |
 | Protecting the harness itself | `protect-files.sh` + `config-guard.sh` | The permission profile keeps `.git` `.agents` `.codex` `.claude/settings*.json` read-only, plus `protect-files.sh` |
 | Subagent write scope | `scope-guard.sh` (a hook in the agent frontmatter) | Instructions only (see "Where Codex does not give the same guarantee") |
@@ -28,8 +28,8 @@ From "Hook inventory" onward this document describes the Claude Code settings (`
 | ----- | ------ | ---- |
 | SessionStart | — | `session-start.sh` |
 | UserPromptSubmit | — | `user-prompt-submit.sh` / `scan-harness.sh` (treats the first `$name` in the prompt as the skill name) |
-| PreToolUse | Bash | `safety-check.sh` (`--fail-closed`) |
-| PreToolUse | apply_patch | `protect-files.sh` (`--fail-closed`) |
+| PreToolUse | Bash | `safety-check.sh` (`--fail-closed` + `onFailure: block`) |
+| PreToolUse | apply_patch | `protect-files.sh` (`--fail-closed` + `onFailure: block`) |
 | PostToolUse | Bash | `commit-quality.sh` / `verify-gate.sh track` |
 | PostToolUse | apply_patch | `console-warn.sh` / `verify-gate.sh track` |
 | PermissionRequest | — | `permission-denied-log.sh request` |
@@ -49,13 +49,13 @@ a path has invisible whitespace (NBSP, full-width space, ...) at its edge or a c
 This parser is the adapter's own and is not guaranteed to match Codex's parser exactly. It errs toward stopping anything it cannot read, but secret protection should not rest on hooks alone:
 treat it together with the `deny` entries of the permission profile.
 
-### Where Codex does not give the same guarantee (official spec and measurements, 2026-11-14 / codex-cli 0.162.1; measured again with 0.170.0 on 2026-11-19)
+### Where Codex does not give the same guarantee (official spec and measurements, 2026-11-14 / codex-cli 0.162.1; measured again with 0.170.0 on 2026-11-19 and 0.174.0 on 2026-12-06)
 
 | Point | What happens | How it is covered |
 | --- | --- | --- |
 | Hooks do not run until trusted | They run only after you trust the project and then review and trust the hooks with `/hooks`. Every hook change needs trusting again | Before the project is trusted, `.codex/config.toml` is not read at all, so the permission profile's read denials do not apply either (measured with codex-cli 0.179.0: `codex doctor` reports 0 denied-read rules and `codex sandbox` could read `.env`; the default read-only sandbox still stops writes). After trusting the project and before trusting the hooks, only the rules and the permission profile apply. Trust the project and open `/hooks` right after installing |
 | Hooks are not a complete enforcement boundary | The official docs say to treat them as a useful guardrail. Hosted tools such as WebSearch do not pass through hooks | Put prohibitions with no exceptions in the rules, the permission profile and CI as well |
-| No fail-closed setting | Nothing matches Claude Code's `onFailure: block` | The adapter's `--fail-closed` stops the action when the hook script is missing. When the adapter itself cannot start (for example a project that is not a git repository, started from a directory other than its root) the action goes through |
+| Fail-closed depends on the version | `onFailure: block` (command / mcp_tool hooks) arrived in codex-cli 0.173.0. Version 0.172 and older silently ignore the key (measured with `hooks/list` on 0.162.1). Even on 0.173+ it cannot be set on SessionEnd, PreModelRequest, PostModelRequest or async hooks; setting it there drops that hook (measured on 0.174.0) | Both blocking hooks carry `onFailure: block` and `--fail-closed`. On 0.173+ the action also stops when the adapter itself cannot start, times out or exits with an unexpected code (other than 0 and 2). On every version the adapter's `--fail-closed` stops the action when the hook script is missing or when the hook crashes with an exit code other than 0 / 2 (including part-way through the per-file checks of an `apply_patch`). On 0.172 and older, when the adapter itself cannot start (for example a project that is not a git repository, started from a directory other than its root) the action goes through |
 | No per-subagent restriction | A custom agent inherits the parent's sandbox and permissions, and there are no per-agent hooks | Read-only and write-scope constraints are written at the top of the instructions in `.codex/agents/*.toml` (not enforced) |
 | Rules match prefixes only | Dangerous flags in the middle or at the end of the arguments, as in `git push origin main --force` or `<anything> --no-verify`, cannot be expressed | `safety-check.sh` stops them with regular expressions |
 | Permission profiles are beta | If `sandbox_mode` appears anywhere in the loaded config (including `~/.codex/config.toml` or `--sandbox`), the older settings win and the secret-read denial stops applying | Do not set `sandbox_mode` in personal config. Check that `denied-read rules` in `codex doctor` is not 0 |
@@ -378,11 +378,19 @@ and applies to the file commands Claude Code recognizes in Bash (`cat`, `head`, 
 | `Read(credentials.json)` / `Read(service-account.json)` | Cloud credentials |
 | `Read(id_rsa)` / `Read(id_ed25519)` / `Read(id_ecdsa)` / `Read(id_dsa)` | SSH private keys |
 | `Read(*.pem)` / `Read(*.key)` / `Read(*.p12)` / `Read(*.pfx)` / `Read(*.jks)` / `Read(*.keystore)` | Certificates and keystores |
+| `Read(~/.ssh/**)` / `Read(~/.aws/**)` / `Read(~/.config/gcloud/**)` / `Read(~/.azure/**)` / `Read(~/.okta/**)` / `Read(~/.vault-token)` / `Read(~/.terraform.d/credentials.tfrc.json)` / `Read(~/.terraformrc)` / `Read(~/.gnupg/**)` | Credentials under the home directory (below) |
 | `Edit(./.env)` / `Edit(./.env.*)` / `Edit(*.pem)` / `Edit(*.key)` | Deny modification, NotebookEdit included |
 
 > **Caveat**: Read/Edit deny rules only cover Claude's built-in file tools and the
 > Bash file commands it recognizes. They do not stop a Python or Node script that
 > opens files itself. For OS-level enforcement, enable `sandbox` (below).
+
+The 9 home-directory targets are the same list the Claude Code sandbox hides by default since v2.1.341
+([sandbox-reference "Credentials hidden by default"](https://code.claude.com/docs/en/sandbox-reference.md#credentials-hidden-by-default)).
+This template does not turn the sandbox on by default, so they are denied explicitly and apply with or without the sandbox.
+On the Codex side the same 9 targets sit in `[permissions.blueprint.filesystem]` of the permission profile as `"~/.ssh" = "deny"`
+(measured with `codex sandbox` on codex-cli 0.162.1 / 0.177.4: reads are refused; before the change `~/.config/gcloud` and others were readable).
+Git operations that use an SSH key no longer work from inside the Codex sandbox either; the sandbox also blocks the network by default, so the cost is small.
 
 ### Ask rules (operations that always confirm)
 
@@ -508,8 +516,10 @@ If a command fails inside the sandbox, exempt it individually with `sandbox.excl
 
 Since v2.1.325, sandboxed Bash follows the normal permission flow (allow / ask / deny). To run it without prompts as before, add
 `"autoAllowBashIfSandboxed": true` to `sandbox` (ask / deny rules still apply). When an organization turns the sandbox on, set it in the highest-ranking managed source.
+Since v2.1.345, auto mode no longer approves commands through this key: the classifier checks them like any other command (and an ask rule on all of `Bash` applies to sandboxed commands too).
 
-There is **no built-in credential deny list** (`~/.aws/credentials` and `~/.ssh` are readable by default). Block them explicitly with `sandbox.credentials`:
+Since v2.1.341, the sandbox hides credential locations such as `~/.ssh`, `~/.aws` and `~/.config/gcloud` by default (`sandbox.credentials.preset` defaults to `"standard"`).
+`preset` is honored only in user / managed settings (project settings ignore it; the validator warns). Block files and environment variables outside that list explicitly with `sandbox.credentials`:
 
 ```json
 {
