@@ -11,7 +11,7 @@ Claude Code(`claude -p`)または Codex(`codex exec`)にキューのタスクを
   python3 .agents/skills/limit-resume/scripts/limit_resume.py --queue <file> --status
   touch testreport/limit-resume/STOP     # 実行中のランナーを、待機中または次のタスクの前で止める
 
-標準ライブラリだけで動く(Python 3.9 以上。zoneinfo を使う)。日英ミラーで同一のファイル。
+標準ライブラリだけで動く(Python 3.9 以上。zoneinfo を使う。macOS / Linux)。日英ミラーで同一のファイル。
 テスト用に、エージェントの実行ファイルは環境変数 LIMIT_RESUME_CLAUDE_BIN / LIMIT_RESUME_CODEX_BIN で差し替えられる。
 """
 
@@ -19,16 +19,22 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import hashlib
 import json
 import os
 import re
 import shlex
+import signal
 import subprocess
 import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - Windows
+    fcntl = None  # type: ignore[assignment]
 try:
     from zoneinfo import ZoneInfo
 except ImportError:  # pragma: no cover - Python 3.8
@@ -50,12 +56,24 @@ UNATTENDED_HEADER = (
 CONTINUE_PROMPT = "使用上限で中断した作業の続きを進めてください。完了済みの手順はやり直さないでください。"
 
 # 使用上限を示す文言(Claude Code / Codex)。上限ではない一時エラー(overloaded)は短い待機で再試行する
+# 「context limit reached」(文脈長の上限)は待っても解消しないので除く。429 は「took 429 ms」のような数字に反応しないよう、
+# エラーコードとして書かれた形だけを拾う
 LIMIT_RE = re.compile(
-    r"usage limit|limit reached|hit your (?:usage )?limit|session limit|weekly limit|5-hour limit"
-    r"|rate[ _]limit|quota exceeded|too many requests|\b429\b",
+    r"usage limit|(?<!context )limit reached|hit your (?:usage )?limit|session limit|weekly limit|5-hour limit"
+    r"|rate[ _]limit|quota exceeded|too many requests|(?:status|error|code|http)[ :=]*429\b",
     re.I,
 )
 TRANSIENT_RE = re.compile(r"overloaded|\b529\b|\b503\b|connection (?:reset|refused)|timed? ?out", re.I)
+
+# 解除時刻が「たった今過ぎた」ように読めるときは、翌日・翌週へ繰り上げずに「不明」として短いバックオフで待つ。
+# 解除直後に同じ解除時刻のメッセージが返ることがあり(時計のずれ・反映の遅れ)、繰り上げると 1 日〜7 日眠ってしまう
+JUST_PASSED = dt.timedelta(minutes=30)
+# 再開用のセッション ID・モデル名・タスク id として受け付ける形。先頭を英数字に限るので、CLI のオプション(`--...`)としては渡らない。
+# state.json はエージェントが書ける場所にあるため、そこから読んだ値を検証せずに引数へ入れない
+SESSION_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+MODEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,127}$")
+TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+STATUSES = ("pending", "done", "failed")
 
 MONTHS = {m: i for i, m in enumerate(
     ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], start=1)}
@@ -103,7 +121,7 @@ def parse_reset_time(text: str, now: dt.datetime) -> dt.datetime | None:
             u = unit.lower()
             mult = 86400 if u.startswith("d") else 3600 if u.startswith("h") else 60 if u.startswith("m") else 1
             total += int(num) * mult
-        if total > 0:
+        if 0 < total <= 366 * 86400:  # 桁外れの値は読み違いとして扱う(timedelta の桁あふれも防ぐ)
             return now + dt.timedelta(seconds=total)
 
     m = re.search(
@@ -140,9 +158,13 @@ def parse_reset_time(text: str, now: dt.datetime) -> dt.datetime | None:
         ahead = (WEEKDAYS[m.group("wd").lower()[:3]] - local_now.weekday()) % 7
         cand += dt.timedelta(days=ahead)
         if cand <= local_now:
+            if local_now - cand <= JUST_PASSED:
+                return None
             cand += dt.timedelta(days=7)
         return cand
     if cand <= local_now:
+        if local_now - cand <= JUST_PASSED:
+            return None
         cand += dt.timedelta(days=1)
     return cand
 
@@ -250,6 +272,10 @@ def parse_codex_output(stdout: str, stderr: str) -> RunResult:
 
 # ── キューと状態 ──────────────────────────────────────────────
 
+def valid_session_id(value: object) -> bool:
+    return isinstance(value, str) and bool(SESSION_ID_RE.match(value))
+
+
 @dataclass
 class Task:
     id: str
@@ -257,7 +283,11 @@ class Task:
 
 
 def parse_queue(text: str) -> list[Task]:
-    """`## <id>` 見出しごとに 1 タスク。見出しの下の本文がプロンプト。HTML コメントは除く。"""
+    """`## <id>` 見出しごとに 1 タスク。見出しの下の本文がプロンプト。HTML コメントは除く。
+
+    コードフェンス(``` / ~~~)の中の `## ` は見出しとして扱わない。id は英数字で始まる英数字・`.`・`_`・`-`(64 字まで)だけを
+    受け付け、それ以外は ValueError にする。本文の小見出しが別のタスクとして黙って無人実行されるより、止まるほうが安全なため。
+    """
     text = re.sub(r"<!--.*?-->", "", text, flags=re.S)
     tasks: list[Task] = []
     cur_id: str | None = None
@@ -274,15 +304,33 @@ def parse_queue(text: str) -> list[Task]:
             seen.add(cur_id)
             tasks.append(Task(cur_id, body))
 
+    fence: str | None = None
     for line in text.splitlines():
-        m = re.match(r"^##\s+(\S.*?)\s*$", line)
+        fm = re.match(r"^\s{0,3}(```+|~~~+)", line)
+        if fm:
+            mark = fm.group(1)[0]
+            if fence is None:
+                fence = mark
+            elif fence == mark:
+                fence = None
+        m = re.match(r"^##\s+(\S.*?)\s*$", line) if fence is None and not fm else None
         if m:
             flush()
             cur_id, buf = m.group(1), []
+            if not TASK_ID_RE.match(cur_id):
+                raise ValueError(t(
+                    f"タスク id として使えない見出しです: `## {cur_id}`(id は英数字で始まる英数字・`.`・`_`・`-`、64 字まで。"
+                    "本文の小見出しは `###` 以下にするか、コードフェンスの中に書く)",
+                    f"heading cannot be a task id: `## {cur_id}` (letters, digits, `.`, `_`, `-`, starting with a letter or digit, up to 64 chars; "
+                    "use `###` or deeper for headings inside a task body, or put them in a code fence)"))
         elif cur_id is not None:
             buf.append(line)
     flush()
     return tasks
+
+
+def prompt_hash(prompt: str) -> str:
+    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:16]
 
 
 @dataclass
@@ -292,13 +340,37 @@ class State:
 
     @classmethod
     def load(cls, path: Path) -> "State":
-        if path.exists():
+        """状態を読む。壊れている・形が違うときは ValueError(黙って作り直すと done のタスクをやり直してしまう)。
+
+        state.json はエージェントが書ける場所にあるので、値は信用せずに正規化する。セッション ID は形が合うものだけを残す。
+        """
+        if not path.exists():
+            return cls(path)
+        bad = ValueError(t(f"状態ファイルが壊れています: {path}(直すか、最初からやり直すなら削除してください)",
+                           f"state file is corrupt: {path} (fix it, or delete it to start over)"))
+        try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            return cls(path, data.get("tasks", {}))
-        return cls(path)
+        except (json.JSONDecodeError, UnicodeDecodeError, OSError):
+            raise bad from None
+        if not isinstance(data, dict) or not isinstance(data.get("tasks", {}), dict):
+            raise bad
+        tasks: dict = {}
+        for tid, st in data.get("tasks", {}).items():
+            if not isinstance(st, dict) or st.get("status", "pending") not in STATUSES:
+                raise bad
+            attempts = st.get("attempts", 0)
+            sid = st.get("session_id")
+            sha = st.get("prompt_sha")
+            tasks[str(tid)] = {
+                "status": st.get("status", "pending"),
+                "attempts": attempts if isinstance(attempts, int) and not isinstance(attempts, bool) and attempts >= 0 else 0,
+                "session_id": sid if valid_session_id(sid) else None,
+                "prompt_sha": sha if isinstance(sha, str) else None,
+            }
+        return cls(path, tasks)
 
     def get(self, tid: str) -> dict:
-        return self.tasks.setdefault(tid, {"status": "pending", "attempts": 0, "session_id": None})
+        return self.tasks.setdefault(tid, {"status": "pending", "attempts": 0, "session_id": None, "prompt_sha": None})
 
     def save(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -308,6 +380,40 @@ class State:
 
 
 # ── ランナー ─────────────────────────────────────────────────
+
+def run_agent(cmd: list[str], timeout: float) -> tuple[int, str, str]:
+    """エージェントを実行して (終了コード, stdout, stderr) を返す。
+
+    子を独自のプロセスグループで起動し、タイムアウトや中断(Ctrl-C)のときはグループごと止める。
+    直下の子だけを止めると、エージェントが起動したコマンドや MCP サーバが残ったまま次の試行が始まる。
+    """
+    group = hasattr(os, "killpg")
+    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                         text=True, start_new_session=group)
+
+    def kill() -> None:
+        try:
+            if group:
+                os.killpg(p.pid, signal.SIGKILL)
+            else:  # pragma: no cover - Windows
+                p.kill()
+        except (ProcessLookupError, PermissionError):
+            pass
+
+    try:
+        out, err = p.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        kill()
+        try:
+            p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+    except BaseException:
+        kill()
+        raise
+    return p.returncode, out or "", err or ""
+
 
 class StopRequested(Exception):
     pass
@@ -365,6 +471,8 @@ class Runner:
 
     # 1 回の実行
     def command(self, task: Task, st: dict) -> list[str]:
+        # 形の合わないセッション ID(`--` で始まるものなど)は引数に入れず、最初からやり直す
+        sid = st.get("session_id") if valid_session_id(st.get("session_id")) else None
         if self.a.agent == "claude":
             exe = os.environ.get("LIMIT_RESUME_CLAUDE_BIN", "claude")
             cmd = [exe, "-p", "--output-format", "json", "--permission-mode", self.a.permission_mode]
@@ -372,14 +480,14 @@ class Runner:
                 cmd += ["--max-turns", str(self.a.max_turns)]
             if self.a.model:
                 cmd += ["--model", self.a.model]
-            if st.get("session_id"):
-                return cmd + ["--resume", st["session_id"], CONTINUE_PROMPT]
+            if sid:
+                return cmd + ["--resume", sid, CONTINUE_PROMPT]
             return cmd + [UNATTENDED_HEADER + task.prompt]
         exe = os.environ.get("LIMIT_RESUME_CODEX_BIN", "codex")
         model = ["--model", self.a.model] if self.a.model else []
-        if st.get("session_id"):
-            # 中断したセッションを続ける。作業ディレクトリと sandbox の設定はセッションに保存されたものが使われる
-            return [exe, "exec", "resume", "--json", *model, st["session_id"], CONTINUE_PROMPT]
+        if sid:
+            # 中断したセッションを続ける
+            return [exe, "exec", "resume", "--json", *model, sid, CONTINUE_PROMPT]
         return [exe, "exec", "--json", *model, UNATTENDED_HEADER + task.prompt]
 
     def run_once(self, task: Task, st: dict) -> tuple[str, str]:
@@ -387,19 +495,20 @@ class Runner:
         cmd = self.command(task, st)
         started = time.monotonic()
         try:
-            p = subprocess.run(cmd, capture_output=True, text=True, timeout=self.a.task_timeout_min * 60)
+            returncode, stdout, stderr = run_agent(cmd, self.a.task_timeout_min * 60)
         except subprocess.TimeoutExpired:
+            self.log("run", task=task.id, outcome="timeout", seconds=int(time.monotonic() - started))
             return "error", t("タスクがタイムアウトしました", "task timed out")
         except FileNotFoundError:
             raise SystemExit(t(f"{cmd[0]} が見つかりません", f"{cmd[0]} not found"))
 
         parse = parse_claude_output if self.a.agent == "claude" else parse_codex_output
-        r = parse(p.stdout or "", p.stderr or "")
-        if r.session_id:
+        r = parse(stdout, stderr)
+        if valid_session_id(r.session_id):
             st["session_id"] = r.session_id
-        kind = classify(p.returncode, r.error_text, r.is_error)
+        kind = classify(returncode, r.error_text, r.is_error)
         tail = (r.error_text if kind != "ok" else r.summary).strip()[-300:]
-        self.log("run", task=task.id, outcome=kind, exit_code=p.returncode, seconds=int(time.monotonic() - started),
+        self.log("run", task=task.id, outcome=kind, exit_code=returncode, seconds=int(time.monotonic() - started),
                  cost_usd_api_equivalent=r.cost_usd, tokens=r.tokens, tail=tail)
         return kind, r.error_text
 
@@ -409,12 +518,20 @@ class Runner:
         try:
             for task in tasks:
                 st = self.state.get(task.id)
+                sha = prompt_hash(task.prompt)
+                if st.get("prompt_sha") not in (None, sha):
+                    # 同じ id で本文が変わった。前回の done / failed / 中断したセッションを引き継ぐと、新しい本文が実行されない
+                    self.say(t(f"{task.id}: 本文が前回から変わったので、状態を pending に戻して最初から実行します",
+                               f"{task.id}: the task body changed since the last run; resetting it to pending"))
+                    st.update(status="pending", attempts=0, session_id=None)
+                st["prompt_sha"] = sha
                 if st["status"] == "done":
                     continue
                 if st["status"] == "failed" and not self.a.retry_failed:
                     continue
                 if st["status"] == "failed":
-                    st.update(status="pending", attempts=0)
+                    st.update(status="pending", attempts=0, session_id=None)
+                limit_waits = 0
                 while True:
                     self.check_stop()
                     self.say(t(f"開始: {task.id}", f"start: {task.id}"))
@@ -427,7 +544,20 @@ class Runner:
                         break
                     if kind == "limit":
                         self.state.save()
-                        reset = parse_reset_time(out, self.clock())
+                        limit_waits += 1
+                        if limit_waits > self.a.max_limit_waits:
+                            # 上限ではないエラーを上限と読み違えていると、待機と再実行が永久に続く。回数で打ち切る
+                            st.update(status="failed", session_id=None)
+                            self.state.save()
+                            self.say(t(f"失敗: {task.id}(使用上限の待機が {self.a.max_limit_waits} 回続いたので打ち切りました。runs.jsonl の tail を確認してください)",
+                                       f"failed: {task.id} (gave up after {self.a.max_limit_waits} consecutive usage-limit waits; check the tail in runs.jsonl)"), notify=True)
+                            if self.a.stop_on_failure:
+                                return 1
+                            break
+                        now = self.clock()
+                        reset = parse_reset_time(out, now)
+                        if reset is not None and reset + dt.timedelta(seconds=self.a.margin_sec) <= now:
+                            reset = None  # 解除時刻が過去。信用せずバックオフで待つ(待機なしの連続実行を防ぐ)
                         if reset is None:
                             target = self.clock() + dt.timedelta(seconds=backoff)
                             backoff = min(backoff * 2, self.a.backoff_max_min * 60)
@@ -444,7 +574,7 @@ class Runner:
                         st["session_id"] = None  # 失敗したセッションは引き継がず最初からやり直す
                         self.state.save()
                         continue
-                    st["status"] = "failed"
+                    st.update(status="failed", session_id=None)
                     self.state.save()
                     self.say(t(f"失敗: {task.id}(試行 {st['attempts']} 回)", f"failed: {task.id} ({st['attempts']} attempts)"), notify=True)
                     if self.a.stop_on_failure:
@@ -456,11 +586,22 @@ class Runner:
             self.say(t(f"STOP ファイルを検知して停止しました({self.stop_file} を消してから再実行で再開)",
                        f"stopped by STOP file (delete {self.stop_file} and re-run to resume)"), notify=True)
             return 3
+        except KeyboardInterrupt:
+            self.state.save()
+            self.log("stopped", reason="interrupt")
+            self.say(t("中断しました(同じコマンドで続きから再開できます)", "interrupted (re-run the same command to resume)"))
+            return 130
         self.say(t("キューを最後まで処理しました", "queue finished"), notify=True)
         return 0 if not any(self.state.get(x.id)["status"] == "failed" for x in tasks) else 1
 
 
 # ── 事前チェックと CLI ────────────────────────────────────────
+
+# Claude Code をサブスク以外(API キー・別の認証トークン・Bedrock / Vertex / Foundry・別のエンドポイント)へ向ける環境変数。
+# settings の apiKeyHelper は環境変数からは分からないので、skill の準備手順でユーザーに確認する
+CLAUDE_METERED_ENV = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+                      "CLAUDE_CODE_USE_FOUNDRY", "ANTHROPIC_BASE_URL")
+
 
 def preflight(a: argparse.Namespace) -> list[str]:
     """続行できない問題を返す(空なら可)。"""
@@ -469,10 +610,11 @@ def preflight(a: argparse.Namespace) -> list[str]:
         if a.permission_mode == "bypassPermissions":
             problems.append(t("bypassPermissions は使えません(無人実行で全確認を外すと、ガードレールが deny と hooks だけになります)",
                               "bypassPermissions is refused (unattended runs keep the permission layer)"))
-        if os.environ.get("ANTHROPIC_API_KEY") and not a.allow_api_key:
-            problems.append(t("ANTHROPIC_API_KEY が設定されています。サブスクではなく API の従量課金になり、上限を待つ意味がありません。"
+        keys = [k for k in CLAUDE_METERED_ENV if os.environ.get(k)]
+        if keys and not a.allow_api_key:
+            problems.append(t(f"{' / '.join(keys)} が設定されています。サブスクではなく API・クラウド側の従量課金になり、上限を待つ意味がありません。"
                               "外すか、従量課金で回すと決めたなら --allow-api-key を付けてください",
-                              "ANTHROPIC_API_KEY is set: runs bill the API instead of the subscription, so waiting for limits is pointless. "
+                              f"{' / '.join(keys)} is set: runs bill the API or a cloud provider instead of the subscription, so waiting for limits is pointless. "
                               "Unset it, or pass --allow-api-key if you mean to pay per use"))
     elif not a.allow_api_key:
         keys = [k for k in ("CODEX_API_KEY", "OPENAI_API_KEY") if os.environ.get(k)]
@@ -504,6 +646,27 @@ def codex_login_method() -> str | None:
     return None
 
 
+def model_name(value: str) -> str:
+    """--model の値。`--model=--some-flag` の形で CLI のオプションを紛れ込ませない。"""
+    if not MODEL_RE.match(value):
+        raise argparse.ArgumentTypeError(t(f"モデル名として使えない値です: {value}", f"not a valid model name: {value}"))
+    return value
+
+
+def acquire_lock(state_dir: Path):
+    """同じ状態ディレクトリでの二重起動を防ぐ。取れなければ None。戻り値は終了まで保持する。"""
+    state_dir.mkdir(parents=True, exist_ok=True)
+    f = (state_dir / "lock").open("w")
+    if fcntl is None:  # pragma: no cover - Windows
+        return f
+    try:
+        fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return None
+    return f
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description=t("使用上限の解除を待ってキューを無人で回す", "Run a task queue unattended, waiting out usage limits"))
     ap.add_argument("--queue", required=True, help=t("タスクキュー(`## <id>` 見出しごとに 1 タスク)", "task queue (one task per `## <id>` heading)"))
@@ -511,7 +674,7 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--state-dir", default="testreport/limit-resume")
     ap.add_argument("--permission-mode", default="dontAsk", choices=["dontAsk", "acceptEdits", "default", "plan", "auto", "bypassPermissions"],
                     help=t("Claude Code の権限モード(既定 dontAsk: allow にない操作は拒否)", "Claude Code permission mode (default dontAsk)"))
-    ap.add_argument("--model")
+    ap.add_argument("--model", type=model_name)
     ap.add_argument("--max-turns", type=int)
     ap.add_argument("--margin-sec", type=int, default=120, help=t("解除時刻に足す余裕(秒)", "seconds added after the reset time"))
     ap.add_argument("--max-wait-hours", type=float, default=170, help=t("これより長い待機は行わず終了する", "exit instead of waiting longer than this"))
@@ -519,6 +682,9 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--backoff-max-min", type=float, default=120)
     ap.add_argument("--max-attempts", type=int, default=2, help=t("上限以外の失敗で再試行する回数の上限", "attempts per task for non-limit failures"))
     ap.add_argument("--task-timeout-min", type=float, default=120)
+    ap.add_argument("--max-limit-waits", type=int, default=120,
+                    help=t("1 タスクで使用上限の待機がこの回数続いたら failed にする(上限の読み違いによる無限ループを防ぐ)",
+                           "mark a task failed after this many consecutive usage-limit waits (guards against a misread error looping forever)"))
     ap.add_argument("--notify-cmd", help=t("通知コマンド。最後の引数にメッセージを渡す", "notification command; the message is passed as the last argument"))
     ap.add_argument("--stop-on-failure", action="store_true")
     ap.add_argument("--retry-failed", action="store_true", help=t("failed のタスクも再実行する", "re-run tasks marked failed"))
@@ -543,7 +709,11 @@ def main(argv: list[str] | None = None) -> int:
         print(t("キューにタスクがありません(`## <id>` 見出しの下に本文を書く)", "no tasks in the queue"), file=sys.stderr)
         return 2
 
-    runner = Runner(a)
+    try:
+        runner = Runner(a)
+    except ValueError as e:
+        print(e, file=sys.stderr)
+        return 2
     if a.status or a.dry_run:
         counts: dict[str, int] = {}
         for task in tasks:
@@ -555,8 +725,11 @@ def main(argv: list[str] | None = None) -> int:
             print(line)
         print(" / ".join(f"{k} {v}" for k, v in sorted(counts.items())))
         if a.dry_run:
-            for p in preflight(a):
+            problems = preflight(a)
+            for p in problems:
                 print("NG: " + p)
+            if problems:
+                return 2
         return 0
 
     problems = preflight(a)
@@ -567,8 +740,16 @@ def main(argv: list[str] | None = None) -> int:
     if runner.stop_file.exists():
         print(t(f"{runner.stop_file} があります。消してから実行してください", f"{runner.stop_file} exists; delete it first"), file=sys.stderr)
         return 2
-    runner.log("start", queue=str(qpath), agent=a.agent, tasks=len(tasks))
-    return runner.run(tasks)
+    lock = acquire_lock(runner.dir)
+    if lock is None:
+        print(t(f"{runner.dir} を使うランナーがすでに動いています(二重に起動すると同じタスクを並行して実行します)",
+                f"another runner is already using {runner.dir} (a second one would run the same tasks in parallel)"), file=sys.stderr)
+        return 2
+    try:
+        runner.log("start", queue=str(qpath), agent=a.agent, tasks=len(tasks))
+        return runner.run(tasks)
+    finally:
+        lock.close()
 
 
 if __name__ == "__main__":

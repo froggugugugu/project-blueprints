@@ -3,6 +3,8 @@
 
 解除時刻の読み取り・キューの解釈・結果の分類を単体で確かめ、偽の `claude` を差し替えて
 「上限 → 待機 → セッション再開 → 完了」「STOP ファイルで停止」「再実行で done を飛ばす」までを通しで確かめる。
+安全策(bypassPermissions・従量課金の設定・STOP・二重起動の拒否、危険なフラグを引数に入れない、
+改ざんされた state.json のセッション ID を使わない、上限待ちの打ち切り)は `main()` を通して確かめる。
 実際の CLI もモデルも呼ばない。日英ミラーのランナーが同一ファイルであることも検査する。
 
 使い方: python3 scripts/test_limit_resume.py   (validate-harness.sh --limit-resume からも呼ばれる)
@@ -72,6 +74,15 @@ class ParseResetTime(unittest.TestCase):
     def test_try_again_at(self) -> None:
         self.assertEqual(self.p("usage limit. try again at 3:15 AM"), NOW.replace(day=25, hour=3, minute=15))
 
+    def test_just_passed_is_unknown_instead_of_rolling_over(self) -> None:
+        # 解除直後に同じ解除時刻が返っても、翌日・翌週まで眠らない(None = 短いバックオフ)
+        self.assertIsNone(self.p("5-hour limit reached ∙ resets 10:29pm"))
+        self.assertIsNone(self.p("Weekly limit reached ∙ resets Tue 10:10pm"))
+        self.assertEqual(self.p("Weekly limit reached ∙ resets Tue 9am").date(), dt.date(2026, 12, 1))
+
+    def test_absurd_relative_time_is_unknown(self) -> None:
+        self.assertIsNone(self.p("usage limit. try again in 99999999999 days"))
+
     def test_unknown(self) -> None:
         self.assertIsNone(self.p("usage limit reached"))
         self.assertIsNone(self.p("resets 5"))
@@ -84,6 +95,13 @@ class Classify(unittest.TestCase):
         self.assertEqual(lr.classify(1, "API Error: 529 overloaded", True), "transient")
         self.assertEqual(lr.classify(1, "TypeError in test", True), "error")
         self.assertEqual(lr.classify(0, "usage limit", True), "limit")
+
+    def test_not_a_usage_limit(self) -> None:
+        # 待っても解消しないもの・たまたま 429 という数字を含むものを上限と読まない
+        self.assertEqual(lr.classify(1, "Context limit reached · /compact or /clear to continue", True), "error")
+        self.assertEqual(lr.classify(1, "hook took 429 ms and failed", True), "error")
+        self.assertEqual(lr.classify(1, "API Error: 429 too many", True), "limit")
+        self.assertEqual(lr.classify(1, "HTTP 429", True), "limit")
 
     def test_claude_model_answer_is_not_a_limit(self) -> None:
         # max turns で止まった回答に "rate limit" が含まれても、上限とは判定しない(待機と再実行の無限ループを防ぐ)
@@ -144,6 +162,17 @@ class Queue(unittest.TestCase):
         tasks = lr.parse_queue(q)
         self.assertEqual([(x.id, x.prompt) for x in tasks], [("t1", "一つ目"), ("t2", "二つ目")])
 
+    def test_heading_inside_code_fence_is_body(self) -> None:
+        tasks = lr.parse_queue("## a\nDo X.\n```md\n## Summary\ntext\n```\n### 完了条件\nnpm test\n## b\ny\n")
+        self.assertEqual([x.id for x in tasks], ["a", "b"])
+        self.assertIn("## Summary", tasks[0].prompt)
+
+    def test_bad_id_is_refused(self) -> None:
+        # 本文の小見出しが別タスクとして無人実行されるより、止まるほうが安全
+        for bad in ("完了条件", "--help me", "../../x", "a b"):
+            with self.assertRaises(ValueError, msg=bad):
+                lr.parse_queue(f"## ok\nx\n## {bad}\ny\n")
+
     def test_duplicate(self) -> None:
         with self.assertRaises(ValueError):
             lr.parse_queue("## a\nx\n## a\ny\n")
@@ -162,6 +191,21 @@ if "LIMIT_ONCE" in prompt and n == 1:
     print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "session_id": "s-1",
                       "result": "5-hour limit reached \\u2219 resets 11:40pm (Asia/Tokyo)"}))
     sys.exit(1)
+if "ALWAYS_LIMIT_PAST" in prompt:
+    print("Claude AI usage limit reached|1700000000")
+    sys.exit(1)
+if "ALWAYS_LIMIT" in prompt:
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": "rate limit exceeded"}))
+    sys.exit(1)
+if "BAD_SESSION" in prompt and n == 1:
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "session_id": "--dangerously-skip-permissions",
+                      "result": "usage limit. try again in 1 hours"}))
+    sys.exit(1)
+if "HANG" in prompt:
+    import subprocess, time
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    (d / "grandchild.pid").write_text(str(child.pid))
+    time.sleep(60)
 if "ALWAYS_FAIL" in prompt:
     print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "session_id": "s-x", "result": "tests failed"}))
     sys.exit(1)
@@ -210,7 +254,7 @@ class EndToEnd(unittest.TestCase):
         fake_codex.write_text(FAKE_CODEX, encoding="utf-8")
         fake_codex.chmod(fake_codex.stat().st_mode | stat.S_IEXEC)
         os.environ["LIMIT_RESUME_CODEX_BIN"] = str(fake_codex)
-        for k in ("ANTHROPIC_API_KEY", "CODEX_API_KEY", "OPENAI_API_KEY", "FAKE_CODEX_LOGIN"):
+        for k in (*lr.CLAUDE_METERED_ENV, "CODEX_API_KEY", "OPENAI_API_KEY", "FAKE_CODEX_LOGIN"):
             os.environ.pop(k, None)
         self.queue = self.tmp / "queue.md"
         self.state = self.tmp / "state"
@@ -313,14 +357,200 @@ class EndToEnd(unittest.TestCase):
     def test_preflight(self) -> None:
         a = lr.build_parser().parse_args(["--queue", "q", "--permission-mode", "bypassPermissions"])
         self.assertTrue(lr.preflight(a))
+        # サブスク以外(API キー・別の認証トークン・Bedrock / Vertex / Foundry・別のエンドポイント)へ向ける設定はどれも止める
+        for key in lr.CLAUDE_METERED_ENV:
+            os.environ[key] = "dummy"
+            try:
+                a = lr.build_parser().parse_args(["--queue", "q"])
+                self.assertTrue(lr.preflight(a), key)
+                a = lr.build_parser().parse_args(["--queue", "q", "--allow-api-key"])
+                self.assertFalse(lr.preflight(a), key)
+            finally:
+                os.environ.pop(key, None)
+
+    # ── 安全策が main() で実際に強制されること ──
+
+    def main(self, *extra: str) -> int:
+        import contextlib
+        import io
+        self.out, self.err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(self.out), contextlib.redirect_stderr(self.err):
+            try:
+                return lr.main(["--queue", str(self.queue), "--state-dir", str(self.state), *extra])
+            except SystemExit as e:  # argparse の拒否
+                return int(e.code or 0)
+
+    DANGEROUS = ("dangerously", "bypass", "yolo", "full-auto", "danger-full-access", "approval_policy")
+
+    def assert_no_dangerous_args(self) -> None:
+        for call in self.calls():
+            for arg in call[:-1]:  # 最後の引数はプロンプト
+                self.assertFalse(any(d in arg for d in self.DANGEROUS), call)
+
+    def test_main_refuses_bypass_api_key_and_stop(self) -> None:
+        self.queue.write_text("## a\nふつう\n", encoding="utf-8")
+        self.assertEqual(self.main("--permission-mode", "bypassPermissions"), 2)
+        self.assertEqual(self.main("--permission-mode=bypassPermissions"), 2)
+        self.assertEqual(self.main("--model=--dangerously-skip-permissions"), 2)
         os.environ["ANTHROPIC_API_KEY"] = "dummy"
         try:
-            a = lr.build_parser().parse_args(["--queue", "q"])
-            self.assertTrue(lr.preflight(a))
-            a = lr.build_parser().parse_args(["--queue", "q", "--allow-api-key"])
-            self.assertFalse(lr.preflight(a))
+            self.assertEqual(self.main(), 2)
+            self.assertEqual(self.main("--dry-run"), 2)  # NG があれば dry-run も 0 を返さない
+            self.assertIn("NG:", self.out.getvalue())
         finally:
             os.environ.pop("ANTHROPIC_API_KEY", None)
+        self.state.mkdir(exist_ok=True)
+        (self.state / "STOP").touch()
+        self.assertEqual(self.main(), 2)
+        self.assertEqual(self.calls(), [])  # どの場合もエージェントを 1 度も起動していない
+
+    def test_dry_run_and_status_do_not_run_or_notify(self) -> None:
+        self.queue.write_text("## a\nふつう\n", encoding="utf-8")
+        marker = self.tmp / "notified"
+        for flag in ("--dry-run", "--status"):
+            self.assertEqual(self.main("--notify-cmd", f"touch {marker}", flag), 0)
+        self.assertEqual(self.calls(), [])
+        self.assertFalse(marker.exists())
+        self.assertFalse((self.state / "state.json").exists())
+
+    def test_main_runs_and_passes_no_dangerous_flags(self) -> None:
+        self.queue.write_text("## a\nふつう\n", encoding="utf-8")
+        self.assertEqual(self.main("--model", "claude-sonnet-5-5"), 0)
+        self.assertEqual(self.main("--agent", "codex", "--retry-failed"), 0)
+        self.assertEqual(len(self.calls()), 1)  # 2 回目は done を飛ばす
+        self.assert_no_dangerous_args()
+
+    def test_second_runner_on_same_state_dir_is_refused(self) -> None:
+        self.queue.write_text("## a\nふつう\n", encoding="utf-8")
+        lock = lr.acquire_lock(self.state)
+        try:
+            self.assertEqual(self.main(), 2)
+            self.assertEqual(self.calls(), [])
+        finally:
+            lock.close()
+        self.assertEqual(self.main(), 0)
+
+    def test_tampered_session_id_never_reaches_argv(self) -> None:
+        # state.json はエージェントが書ける。そこに仕込まれたフラグを --resume の値として渡さない
+        self.queue.write_text("## a\nふつう\n", encoding="utf-8")
+        self.state.mkdir()
+        for agent in ("claude", "codex"):
+            (self.state / "state.json").write_text(json.dumps({"tasks": {"a": {
+                "status": "pending", "attempts": 0,
+                "session_id": "--dangerously-skip-permissions" if agent == "claude" else "--dangerously-bypass-approvals-and-sandbox"}}}))
+            self.assertEqual(self.main("--agent", agent), 0)
+        self.assertEqual(len(self.calls()), 2)
+        self.assert_no_dangerous_args()
+        for call in self.calls():
+            self.assertNotIn("--resume", call)
+            self.assertNotIn("resume", call)
+
+    def test_session_id_from_cli_output_is_validated(self) -> None:
+        self.queue.write_text("## a\nBAD_SESSION\n", encoding="utf-8")
+        r = self.runner()
+        r.wait_until = lambda target, reason: None
+        self.assertEqual(r.run(lr.parse_queue(self.queue.read_text())), 0)
+        self.assert_no_dangerous_args()
+        self.assertNotIn("--resume", self.calls()[1])
+
+    def test_resume_keeps_permission_mode(self) -> None:
+        self.queue.write_text("## a\nLIMIT_ONCE をやる\n", encoding="utf-8")
+        r = self.runner("--permission-mode", "acceptEdits")
+        r.wait_until = lambda target, reason: None
+        self.assertEqual(r.run(lr.parse_queue(self.queue.read_text())), 0)
+        for call in self.calls():
+            self.assertEqual(call[call.index("--permission-mode") + 1], "acceptEdits")
+        self.assert_no_dangerous_args()
+
+    def test_corrupt_state_is_refused(self) -> None:
+        self.queue.write_text("## a\nふつう\n", encoding="utf-8")
+        self.state.mkdir()
+        for bad in ("{", "[]", '{"tasks": {"a": "x"}}', '{"tasks": {"a": {"status": "weird"}}}', '{"tasks": []}'):
+            (self.state / "state.json").write_text(bad)
+            self.assertEqual(self.main(), 2, bad)
+            self.assertEqual(self.main("--status"), 2, bad)
+        self.assertEqual(self.calls(), [])
+        # 欠けたキーや型の違う値は補って進む
+        (self.state / "state.json").write_text('{"tasks": {"a": {"status": "pending", "session_id": 123, "attempts": "x"}}}')
+        self.assertEqual(self.main(), 0)
+
+    # ── 待機と打ち切り ──
+
+    def test_past_reset_time_backs_off_instead_of_spinning(self) -> None:
+        self.queue.write_text("## a\nALWAYS_LIMIT_PAST\n", encoding="utf-8")
+        r = self.runner("--max-limit-waits", "4")
+        self.assertEqual(r.run(lr.parse_queue(self.queue.read_text())), 1)
+        self.assertEqual(len(self.calls()), 5)
+        waits = [x["seconds"] for x in self.log() if x["event"] == "wait"]
+        self.assertEqual(waits, [900, 1800, 3600, 7200])  # 15 分から倍々。待機なしでは回らない
+
+    def test_limit_waits_are_capped(self) -> None:
+        self.queue.write_text("## a\nALWAYS_LIMIT\n## b\nふつう\n", encoding="utf-8")
+        r = self.runner("--max-limit-waits", "3")
+        self.assertEqual(r.run(lr.parse_queue(self.queue.read_text())), 1)
+        st = json.loads((self.state / "state.json").read_text())["tasks"]
+        self.assertEqual((st["a"]["status"], st["a"]["session_id"], st["b"]["status"]), ("failed", None, "done"))
+        waits = [x["seconds"] for x in self.log() if x["event"] == "wait"]
+        self.assertEqual(waits, [900, 1800, 3600])
+        self.assertLessEqual(max(waits), 7200)
+
+    def test_stop_during_wait(self) -> None:
+        self.queue.write_text("## a\nALWAYS_LIMIT\n", encoding="utf-8")
+        r = self.runner()
+
+        def sleep(s: float) -> None:
+            self.sleep(s)
+            (self.state / "STOP").touch()
+        r.sleep = sleep
+        self.assertEqual(r.run(lr.parse_queue(self.queue.read_text())), 3)
+        self.assertEqual(len(self.calls()), 1)
+
+    def log(self) -> list[dict]:
+        return [json.loads(x) for x in (self.state / "runs.jsonl").read_text().splitlines()]
+
+    # ── 状態の引き継ぎ ──
+
+    def test_changed_task_body_runs_again(self) -> None:
+        self.queue.write_text("## a\n一回目の本文\n", encoding="utf-8")
+        self.assertEqual(self.main(), 0)
+        self.assertEqual(self.main(), 0)
+        self.assertEqual(len(self.calls()), 1)
+        self.queue.write_text("## a\n別の作業に書き換えた\n", encoding="utf-8")
+        self.assertEqual(self.main(), 0)
+        self.assertEqual(len(self.calls()), 2)
+        self.assertIn("別の作業", self.calls()[1][-1])
+
+    def test_retry_failed_starts_a_fresh_session(self) -> None:
+        self.queue.write_text("## bad\nALWAYS_FAIL\n", encoding="utf-8")
+        self.assertEqual(self.main(), 1)
+        st = json.loads((self.state / "state.json").read_text())["tasks"]["bad"]
+        self.assertEqual((st["status"], st["session_id"]), ("failed", None))
+        self.assertEqual(self.main("--retry-failed"), 1)
+        self.assertEqual(len(self.calls()), 4)
+        for call in self.calls():
+            self.assertNotIn("--resume", call)
+
+    def test_stop_on_failure(self) -> None:
+        self.queue.write_text("## bad\nALWAYS_FAIL\n## b\nふつう\n", encoding="utf-8")
+        self.assertEqual(self.main("--stop-on-failure"), 1)
+        self.assertEqual(len(self.calls()), 2)  # b には進まない
+
+    def test_timeout_kills_the_whole_process_group(self) -> None:
+        self.queue.write_text("## a\nHANG\n", encoding="utf-8")
+        r = self.runner("--task-timeout-min", "0.02", "--max-attempts", "1")
+        self.assertEqual(r.run(lr.parse_queue(self.queue.read_text())), 1)
+        pid = int((self.tmp / "grandchild.pid").read_text())
+        import time
+        for _ in range(50):
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                break
+            time.sleep(0.1)
+        else:
+            os.kill(pid, 9)
+            self.fail("タイムアウト後もエージェントの子プロセスが残っている")
+        self.assertTrue(any(x.get("outcome") == "timeout" for x in self.log()))
 
     def test_preflight_codex(self) -> None:
         codex = lambda *x: lr.build_parser().parse_args(["--queue", "q", "--agent", "codex", *x])  # noqa: E731
