@@ -15,7 +15,7 @@
 | Layer 0 サンドボックス | 任意(`sandbox`) | 既定で有効。`.codex/config.toml` の権限プロファイル `blueprint`(書込はワークスペースだけ、ネットワークは都度確認) |
 | Layer 1 フック | `.claude/settings.json` の `hooks` | `.codex/hooks.json`。`.agents/hooks/lib/codex-adapter.sh` 経由で同じスクリプトを呼ぶ |
 | Layer 2 禁止・確認 | `permissions.deny` / `ask` | `.codex/rules/default.rules` の `forbidden` / `prompt` |
-| Layer 2 シークレットの読取禁止 | `Read()` deny | 権限プロファイルの `deny`(同じ 16 対象) |
+| Layer 2 シークレットの読取禁止 | `Read()` deny | 権限プロファイルの `deny`(同じ 25 対象。ワークスペース内 16 + ホーム配下の認証情報 9) |
 | Layer 3 個人の許可 | `.claude/settings.local.json` | `~/.codex/config.toml` と `~/.codex/rules/`(リポジトリには置かない) |
 | ハーネス自体の保護 | `protect-files.sh` + `config-guard.sh` | 権限プロファイルで `.git` `.agents` `.codex` `.claude/settings*.json` を読取専用にする + `protect-files.sh` |
 | サブエージェントの書込範囲 | `scope-guard.sh`(agent frontmatter のフック) | 指示文だけ(下の「同じ保証にならない点」) |
@@ -367,11 +367,19 @@ Claude Code が認識する Bash のファイルコマンドにも適用され�
 | `Read(credentials.json)` / `Read(service-account.json)` | クラウド認証情報 |
 | `Read(id_rsa)` / `Read(id_ed25519)` / `Read(id_ecdsa)` / `Read(id_dsa)` | SSH 秘密鍵 |
 | `Read(*.pem)` / `Read(*.key)` / `Read(*.p12)` / `Read(*.pfx)` / `Read(*.jks)` / `Read(*.keystore)` | 証明書・キーストア |
+| `Read(~/.ssh/**)` / `Read(~/.aws/**)` / `Read(~/.config/gcloud/**)` / `Read(~/.azure/**)` / `Read(~/.okta/**)` / `Read(~/.vault-token)` / `Read(~/.terraform.d/credentials.tfrc.json)` / `Read(~/.terraformrc)` / `Read(~/.gnupg/**)` | ホーム配下の認証情報(下記) |
 | `Edit(./.env)` / `Edit(./.env.*)` / `Edit(*.pem)` / `Edit(*.key)` | NotebookEdit も含めて改変を禁止 |
 
 > **注意**: Read/Edit の deny は Claude の組み込みファイルツールと認識可能な Bash コマンドにしか効かない。
 > Python / Node スクリプトが間接的に開くファイルまでは止まらない。
 > OS レベルで完全に塞ぐには `sandbox` を有効化する(後述)。
+
+ホーム配下の 9 対象は、Claude Code のサンドボックスが v2.1.341 から既定で隠す場所と同じ一覧である
+([sandbox-reference「Credentials hidden by default」](https://code.claude.com/docs/en/sandbox-reference.md#credentials-hidden-by-default))。
+本テンプレートはサンドボックスを既定で有効にしないため、サンドボックスの有無によらず効くよう deny に明示している。
+Codex 側は権限プロファイルの `[permissions.blueprint.filesystem]` に `"~/.ssh" = "deny"` の形で同じ 9 対象を置く
+(codex-cli 0.162.1 / 0.177.4 の `codex sandbox` で読取が拒否されることを実測。置く前は `~/.config/gcloud` などが読めた)。
+Codex のサンドボックス内からは SSH 鍵を使う git 操作もできなくなるが、サンドボックスは既定でネットワークも止めているので実害は小さい。
 
 ### Ask ルール(確認を挟む操作)
 
@@ -495,8 +503,11 @@ env  : CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1(agent の入れ子禁止 = constit
 
 v2.1.325 以降、サンドボックス内の Bash も通常の権限フロー(allow / ask / deny)に従う。以前のように確認なしで走らせるなら
 `"autoAllowBashIfSandboxed": true` を `sandbox` に足す(ask / deny はそのまま効く)。組織で有効化する場合は最上位の managed source に書く。
+ただし v2.1.345 以降、auto mode ではこのキーで承認されず、分類器が他のコマンドと同じく検査する(`Bash` 全体への ask ルールもサンドボックス内のコマンドに効く)。
 
-認証情報には組み込みの deny リストが**無い**(`~/.aws/credentials` や `~/.ssh` は既定で読める)。`sandbox.credentials` で明示的に塞ぐ:
+v2.1.341 以降、サンドボックスは `~/.ssh` `~/.aws` `~/.config/gcloud` などの認証情報の場所を既定で隠す(`sandbox.credentials.preset` の既定 `"standard"`)。
+`preset` は user / managed settings でしか効かない(project settings に書いても無視される。validator が WARN にする)。
+一覧に無いファイルや環境変数は `sandbox.credentials` で明示的に塞ぐ:
 
 ```json
 {

@@ -15,7 +15,7 @@ From "Hook inventory" onward this document describes the Claude Code settings (`
 | Layer 0 sandbox | Optional (`sandbox`) | On by default. The `blueprint` permission profile in `.codex/config.toml` (writes limited to the workspace, network confirmed per request) |
 | Layer 1 hooks | `hooks` in `.claude/settings.json` | `.codex/hooks.json`, calling the same scripts through `.agents/hooks/lib/codex-adapter.sh` |
 | Layer 2 deny / ask | `permissions.deny` / `ask` | `forbidden` / `prompt` in `.codex/rules/default.rules` |
-| Layer 2 secret-read denial | `Read()` deny | `deny` entries in the permission profile (the same 16 targets) |
+| Layer 2 secret-read denial | `Read()` deny | `deny` entries in the permission profile (the same 25 targets: 16 inside the workspace + 9 home-directory credential locations) |
 | Layer 3 personal allow | `.claude/settings.local.json` | `~/.codex/config.toml` and `~/.codex/rules/` (never in the repository) |
 | Protecting the harness itself | `protect-files.sh` + `config-guard.sh` | The permission profile keeps `.git` `.agents` `.codex` `.claude/settings*.json` read-only, plus `protect-files.sh` |
 | Subagent write scope | `scope-guard.sh` (a hook in the agent frontmatter) | Instructions only (see "Where Codex does not give the same guarantee") |
@@ -378,11 +378,19 @@ and applies to the file commands Claude Code recognizes in Bash (`cat`, `head`, 
 | `Read(credentials.json)` / `Read(service-account.json)` | Cloud credentials |
 | `Read(id_rsa)` / `Read(id_ed25519)` / `Read(id_ecdsa)` / `Read(id_dsa)` | SSH private keys |
 | `Read(*.pem)` / `Read(*.key)` / `Read(*.p12)` / `Read(*.pfx)` / `Read(*.jks)` / `Read(*.keystore)` | Certificates and keystores |
+| `Read(~/.ssh/**)` / `Read(~/.aws/**)` / `Read(~/.config/gcloud/**)` / `Read(~/.azure/**)` / `Read(~/.okta/**)` / `Read(~/.vault-token)` / `Read(~/.terraform.d/credentials.tfrc.json)` / `Read(~/.terraformrc)` / `Read(~/.gnupg/**)` | Credentials under the home directory (below) |
 | `Edit(./.env)` / `Edit(./.env.*)` / `Edit(*.pem)` / `Edit(*.key)` | Deny modification, NotebookEdit included |
 
 > **Caveat**: Read/Edit deny rules only cover Claude's built-in file tools and the
 > Bash file commands it recognizes. They do not stop a Python or Node script that
 > opens files itself. For OS-level enforcement, enable `sandbox` (below).
+
+The 9 home-directory targets are the same list the Claude Code sandbox hides by default since v2.1.341
+([sandbox-reference "Credentials hidden by default"](https://code.claude.com/docs/en/sandbox-reference.md#credentials-hidden-by-default)).
+This template does not turn the sandbox on by default, so they are denied explicitly and apply with or without the sandbox.
+On the Codex side the same 9 targets sit in `[permissions.blueprint.filesystem]` of the permission profile as `"~/.ssh" = "deny"`
+(measured with `codex sandbox` on codex-cli 0.162.1 / 0.177.4: reads are refused; before the change `~/.config/gcloud` and others were readable).
+Git operations that use an SSH key no longer work from inside the Codex sandbox either; the sandbox also blocks the network by default, so the cost is small.
 
 ### Ask rules (operations that always confirm)
 
@@ -508,8 +516,10 @@ If a command fails inside the sandbox, exempt it individually with `sandbox.excl
 
 Since v2.1.325, sandboxed Bash follows the normal permission flow (allow / ask / deny). To run it without prompts as before, add
 `"autoAllowBashIfSandboxed": true` to `sandbox` (ask / deny rules still apply). When an organization turns the sandbox on, set it in the highest-ranking managed source.
+Since v2.1.345, auto mode no longer approves commands through this key: the classifier checks them like any other command (and an ask rule on all of `Bash` applies to sandboxed commands too).
 
-There is **no built-in credential deny list** (`~/.aws/credentials` and `~/.ssh` are readable by default). Block them explicitly with `sandbox.credentials`:
+Since v2.1.341, the sandbox hides credential locations such as `~/.ssh`, `~/.aws` and `~/.config/gcloud` by default (`sandbox.credentials.preset` defaults to `"standard"`).
+`preset` is honored only in user / managed settings (project settings ignore it; the validator warns). Block files and environment variables outside that list explicitly with `sandbox.credentials`:
 
 ```json
 {

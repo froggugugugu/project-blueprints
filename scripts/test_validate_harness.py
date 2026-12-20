@@ -596,6 +596,31 @@ def m_codex_secret_readable(root: Path) -> None:
     _codex_config(root, '"**/*.pem" = "deny"\n', "")
 
 
+def m_credentials_preset_in_project(root: Path) -> None:
+    p = root / ".claude/settings.json"
+    cfg = json.loads(p.read_text())
+    cfg["sandbox"] = {"credentials": {"preset": "none"}}
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
+
+
+def m_async_on_interrupt(root: Path) -> None:
+    p = root / ".claude/settings.local.json.template"
+    cfg = json.loads(p.read_text())
+    cfg["hooks"] = {"Interrupt": [{"hooks": [{"type": "command", "command": "true", "async": True}]}]}
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
+
+
+def m_codex_home_credential_readable(root: Path) -> None:
+    _codex_config(root, '"~/.aws" = "deny"\n', "")
+
+
+def m_claude_home_credential_readable(root: Path) -> None:
+    for rel in (".claude/settings.json",):
+        p = root / rel
+        p.write_text(p.read_text().replace(',\n      "Read(~/.gnupg/**)"', "", 1))
+    _codex_config(root, '"~/.gnupg" = "deny"\n', "")
+
+
 def m_codex_ignored_key(root: Path) -> None:
     _codex_config(root, 'approval_policy = "on-request"', 'approval_policy = "on-request"\nmodel_provider = "custom"')
 
@@ -729,6 +754,10 @@ CASES = [
     ("Codex: 権限プロファイルと sandbox_mode の併用", m_codex_sandbox_mode_with_profile, "両方あります"),
     ("Codex: ハーネスが書込可能", m_codex_harness_writable, "`.agents` が読取専用になっていません"),
     ("Codex: シークレットの読取禁止が Claude Code 側とずれる", m_codex_secret_readable, "`*.pem` が Codex の権限プロファイルで deny になっていません"),
+    ("Codex: ホーム配下の認証情報の deny が Claude Code 側とずれる", m_codex_home_credential_readable, "`~/.aws` が Codex の権限プロファイルで deny になっていません"),
+    ("ホーム配下の認証情報が両エージェントとも読める", m_claude_home_credential_readable, "ホーム配下の認証情報 `~/.gnupg` が `Read()` deny にありません"),
+    ("sandbox.credentials.preset を project settings に書く", m_credentials_preset_in_project, "`sandbox.credentials.preset` は ~/.claude/settings.json"),
+    ("Interrupt フックに async", m_async_on_interrupt, "`async` は Interrupt では無視されます"),
     ("Codex: プロジェクト設定で無視されるキー", m_codex_ignored_key, "`model_provider` はプロジェクトの config.toml では無視されます"),
     ("Codex: ask に対応する prompt 規則が無い", m_codex_rule_missing_prompt, "Claude Code の ask `Bash(git push *)` に対応する prompt 規則がありません"),
     ("Claude Code の deny に対応する Codex 規則が無い", m_claude_deny_without_codex_rule, "Claude Code の deny `Bash(shutdown *)` に対応する forbidden 規則がありません"),

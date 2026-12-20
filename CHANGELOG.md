@@ -8,6 +8,23 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed (週次見直し: Claude Code 2.1.338〜2.1.346 / codex-cli 0.175.0〜0.177.4, 2026-12-13)
+
+- **ホーム配下の認証情報を両エージェントで読取禁止にした**(Claude Code・Codex、JP/EN)。Claude Code のサンドボックスは v2.1.341 から
+  `~/.ssh` `~/.aws` `~/.config/gcloud` `~/.azure` `~/.okta` `~/.vault-token` `~/.terraform.d/credentials.tfrc.json` `~/.terraformrc` `~/.gnupg`
+  を既定で隠す(sandbox-reference「Credentials hidden by default」)。本テンプレートはサンドボックスを既定で有効にしないため、同じ 9 対象を
+  `.claude/settings.json` / `settings.minimal.json` の `Read()` deny と、`.codex/config.toml` の権限プロファイル(`"~/.ssh" = "deny"`)に入れた。
+  Codex では、変更前は `codex sandbox -- ls ~/.config/gcloud` が読めた。変更後は 0.162.1 / 0.177.4 とも Permission denied になる(実測)。
+  Codex のサンドボックス内からは SSH 鍵を使う git 操作もできなくなる。
+- **validator: ホーム配下の認証情報の対応を検査**: Codex 側の `[permissions.<profile>.filesystem]` にある `~/` の deny も Claude Code の `Read()` deny と
+  突き合わせる(片方だけなら ERROR)。9 対象のどれかが `Read()` deny に無ければ WARN。
+- **validator: `Interrupt` を正規のフックイベントに追加**(v2.1.335。hooks.md のイベント一覧に載ったことを確認)。`Interrupt` に `async` /
+  `asyncRewake` を付けると無視されるので WARN にする。
+- **validator: project settings では効かないキーを 4 つ追加**: user / managed 専用の `customHeadersHelper`(v2.1.341)・`sandbox.allowNewRepositories`(v2.1.346)・
+  `sandbox.credentials.preset`(v2.1.341)、managed 専用の `desktopMcpServersListScope`(settings-reference の索引、v2.1.346 時点で 260 キー)。`--test` 96 → 100。
+- **guardrails / managed-settings の例を更新**(JP/EN): 「認証情報に組み込みの deny リストは無い」を、v2.1.341 以降の既定の非表示(`preset: "standard"`)に書き直した。
+  `autoAllowBashIfSandboxed` は v2.1.345 以降 auto mode では承認に使われず、分類器が検査することを追記した。
+
 ### Changed (週次見直し: Claude Code 2.1.333〜2.1.337 / codex-cli 0.173.0〜0.174.0, 2026-12-06)
 
 - **Codex のブロック系フックに `onFailure: "block"` を追加(JP/EN)**: codex-cli 0.173.0 で、Claude Code と同じ `onFailure`
