@@ -321,9 +321,80 @@ def m_otel_env_in_project(root: Path) -> None:
 
 
 def m_reserved_skill_name(root: Path) -> None:
-    d = root / ".agents/skills/claude-ai"
+    d = root / ".agents/skills/anthropic-skills"
     d.mkdir()
-    (d / "SKILL.md").write_text("---\nname: claude-ai\ndescription: Reserved-name skill that must not load.\n---\n# x\n")
+    (d / "SKILL.md").write_text("---\nname: anthropic-skills\ndescription: Reserved-name skill that must not load.\n---\n# x\n")
+
+
+def m_reserved_skill_prefix(root: Path) -> None:
+    # 予約は名前空間の中の名前(`anthropic-skills:<x>`)にも及び、大文字小文字を区別しない
+    d = root / ".agents/skills/plan"
+    p = d / "SKILL.md"
+    p.write_text(p.read_text().replace("name: plan\n", "name: Anthropic-Skills:plan\n", 1))
+
+
+def m_synced_skill_folder(root: Path) -> None:
+    d = root / ".agents/skills/Synced"
+    d.mkdir()
+    (d / "SKILL.md").write_text("---\nname: synced\ndescription: Skill placed in the folder name reserved for synced skills.\n---\n# x\n")
+
+
+def m_computer_use_skill(root: Path) -> None:
+    d = root / ".agents/skills/computer-use"
+    d.mkdir()
+    (d / "SKILL.md").write_text("---\nname: computer-use\ndescription: Skill that collides with the name reserved on Macs.\n---\n# x\n")
+
+
+def m_new_managed_only_key(root: Path) -> None:
+    p = root / ".claude/settings.json"
+    cfg = json.loads(p.read_text())
+    cfg["disableDirectMcpSkills"] = True
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
+
+
+def m_admin_console_managed_key(root: Path) -> None:
+    # v2.1.336 の managed 専用キー(settings-reference の索引、v2.1.337 時点で 255 キー)
+    p = root / ".claude/settings.json"
+    cfg = json.loads(p.read_text())
+    cfg["allowedAdminConsoleOrgUUIDs"] = ["00000000-0000-0000-0000-000000000000"]
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
+
+
+def m_set_key(key: str, value, file: str = ".claude/settings.json"):
+    def mutate(root: Path) -> None:
+        p = root / file
+        cfg = json.loads(p.read_text())
+        cfg[key] = value
+        p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
+    return mutate
+
+
+def m_skill_shell_if_ok_but_unknown_event(root: Path) -> None:
+    # PreSkillShellCommand は正規のイベント(v2.1.332)で `if` も効く。ここでは onFailure の欠落だけを検出させる
+    p = root / ".claude/settings.json"
+    cfg = json.loads(p.read_text())
+    cfg["hooks"]["PreSkillShellCommand"] = [{"matcher": "Bash|PowerShell", "hooks": [
+        {"type": "command", "if": "Bash(rm *)", "command": "\"$CLAUDE_PROJECT_DIR\"/.agents/hooks/safety-check.sh", "timeout": 10}]}]
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
+
+
+def m_skill_name_too_long(root: Path) -> None:
+    name = "a" * 70
+    d = root / ".agents/skills" / name
+    d.mkdir()
+    (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: Skill whose name exceeds the 64 character limit.\n---\n# x\n")
+
+
+def m_skill_name_not_spec(root: Path) -> None:
+    d = root / ".agents/skills/My_Skill"
+    d.mkdir()
+    (d / "SKILL.md").write_text("---\nname: My_Skill\ndescription: Skill whose name is outside the Agent Skills spec.\n---\n# x\n")
+
+
+def m_skill_when_to_use_only(root: Path) -> None:
+    d = root / ".agents/skills/no-description"
+    d.mkdir()
+    (d / "SKILL.md").write_text("---\nname: no-description\nwhen_to_use: Use when checking that a description is required.\n---\n# x\n")
 
 
 def m_bad_omit_claude_md(root: Path) -> None:
@@ -489,7 +560,28 @@ def m_codex_hook_missing_script(root: Path) -> None:
 
 def m_codex_claude_only_hook_key(root: Path) -> None:
     def fn(cfg):
-        cfg["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"] = "block"
+        cfg["hooks"]["PreToolUse"][0]["hooks"][0]["if"] = "Bash(git *)"
+    _codex_hooks(root, fn)
+
+
+def m_codex_blocking_hook_no_on_failure(root: Path) -> None:
+    def fn(cfg):
+        for group in cfg["hooks"]["PreToolUse"]:
+            for h in group["hooks"]:
+                h.pop("onFailure", None)
+    _codex_hooks(root, fn)
+
+
+def m_codex_on_failure_session_end(root: Path) -> None:
+    # codex-cli 0.173 以降は SessionEnd に onFailure: block を付けたフックを読み込まない(0.174.0 で実測)
+    def fn(cfg):
+        cfg["hooks"]["SessionEnd"][0]["hooks"][0]["onFailure"] = "block"
+    _codex_hooks(root, fn)
+
+
+def m_codex_on_failure_bad_value(root: Path) -> None:
+    def fn(cfg):
+        cfg["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"] = "deny"
     _codex_hooks(root, fn)
 
 
@@ -511,6 +603,31 @@ def m_codex_harness_writable(root: Path) -> None:
 
 def m_codex_secret_readable(root: Path) -> None:
     _codex_config(root, '"**/*.pem" = "deny"\n', "")
+
+
+def m_credentials_preset_in_project(root: Path) -> None:
+    p = root / ".claude/settings.json"
+    cfg = json.loads(p.read_text())
+    cfg["sandbox"] = {"credentials": {"preset": "none"}}
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
+
+
+def m_async_on_interrupt(root: Path) -> None:
+    p = root / ".claude/settings.local.json.template"
+    cfg = json.loads(p.read_text())
+    cfg["hooks"] = {"Interrupt": [{"hooks": [{"type": "command", "command": "true", "async": True}]}]}
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
+
+
+def m_codex_home_credential_readable(root: Path) -> None:
+    _codex_config(root, '"~/.aws" = "deny"\n', "")
+
+
+def m_claude_home_credential_readable(root: Path) -> None:
+    for rel in (".claude/settings.json",):
+        p = root / rel
+        p.write_text(p.read_text().replace(',\n      "Read(~/.gnupg/**)"', "", 1))
+    _codex_config(root, '"~/.gnupg" = "deny"\n', "")
 
 
 def m_codex_ignored_key(root: Path) -> None:
@@ -606,6 +723,15 @@ CASES = [
     ("Bash ルールでサブコマンドの前に *", m_rule_wildcard_before_sub, "サブコマンドの前の"),
     ("project settings の env に OTel 変数", m_otel_env_in_project, "project / local settings では読まれません"),
     ("予約名前空間の skill", m_reserved_skill_name, "予約された名前空間"),
+    ("予約名前空間の中の名前(anthropic-skills:x)", m_reserved_skill_prefix, "予約された名前空間"),
+    ("synced フォルダの skill", m_synced_skill_folder, "同期した skill の置き場所"),
+    ("computer-use という名前の skill", m_computer_use_skill, "computer use を有効にした Mac"),
+    ("managed 専用の disableDirectMcpSkills", m_new_managed_only_key, "`disableDirectMcpSkills`"),
+    ("managed 専用の allowedAdminConsoleOrgUUIDs", m_admin_console_managed_key, "`allowedAdminConsoleOrgUUIDs`"),
+    ("PreSkillShellCommand の safety-check.sh に onFailure が無い", m_skill_shell_if_ok_but_unknown_event, "PreSkillShellCommand のブロック系フック"),
+    ("skill の name が 64 字超", m_skill_name_too_long, "文字を超える skill を読み込みません"),
+    ("skill の name が Agent Skills 標準の形でない", m_skill_name_not_spec, "Agent Skills 標準の形ではありません"),
+    ("skill に description が無く when_to_use だけ", m_skill_when_to_use_only, "`when_to_use` だけでは足りません"),
     ("omitClaudeMd の非 boolean 値", m_bad_omit_claude_md, "true / false のみ"),
     ("onFailure に不正な値", m_bad_on_failure, "continue / block のみ"),
     ("prompt 型フックに onFailure", m_on_failure_on_prompt_hook, "command / http 型のフックでしか効きません"),
@@ -618,6 +744,10 @@ CASES = [
     ("削除済みの settings キー", m_removed_setting, "v2.1.323 で削除"),
     ("削除済みの taskOutputMaxChars", m_removed_setting_task_output, "v2.1.277 で TaskOutput"),
     ("効果の無い keybindingFlavor", m_noeffect_setting_keybinding, "v2.1.261 で deprecated"),
+    ("削除済みの feedbackDrafts(v2.1.353 の索引)", m_set_key("feedbackDrafts", True), "2026-12-07 に"),
+    ("deprecated の includeCoAuthoredBy", m_set_key("includeCoAuthoredBy", False), "`attribution` を使って"),
+    ("managed 専用の inferenceIdpOidc", m_set_key("inferenceIdpOidc", {}), "`inferenceIdpOidc` は managed settings でしか"),
+    ("global config の showNotificationPreviews", m_set_key("showNotificationPreviews", False), "`showNotificationPreviews` は ~/.claude.json"),
     ("Bash allow ルールの変数の値に *", m_bash_allow_var_wildcard, "変数の値に `*`"),
     ("指示ファイルに IMPORTANT", m_legacy_emphasis, "`IMPORTANT` は現行モデル"),
     ("agent に think harder", m_legacy_think, "推論量を上げません"),
@@ -628,12 +758,19 @@ CASES = [
     ("Codex: ブロック系フックが未登録", m_codex_blocking_hook_unregistered, "PreToolUse に protect-files.sh が登録されていません"),
     ("Codex: フックがアダプタを通していない", m_codex_hook_bypasses_adapter, "アダプタ(lib/codex-adapter.sh)を通していません"),
     ("Codex: フックの参照先が存在しない", m_codex_hook_missing_script, "が参照する no-such-hook.sh が存在しません"),
-    ("Codex: Claude Code 専用のフックキー", m_codex_claude_only_hook_key, "`onFailure` は Claude Code 専用のキー"),
+    ("Codex: Claude Code 専用のフックキー", m_codex_claude_only_hook_key, "`if` は Claude Code 専用のキー"),
+    ("Codex: ブロック系フックに onFailure: block が無い", m_codex_blocking_hook_no_on_failure, "`onFailure: block` がありません"),
+    ("Codex: SessionEnd に onFailure: block", m_codex_on_failure_session_end, "onFailure: block は付けられません"),
+    ("Codex: onFailure に不正な値", m_codex_on_failure_bad_value, "onFailure `deny` は不正です"),
     ("Codex: アダプタが無い", m_codex_adapter_missing, "Codex 用アダプタがありません"),
     ("Codex: approval_policy = never", m_codex_approval_never, "確認なしで実行します"),
     ("Codex: 権限プロファイルと sandbox_mode の併用", m_codex_sandbox_mode_with_profile, "両方あります"),
     ("Codex: ハーネスが書込可能", m_codex_harness_writable, "`.agents` が読取専用になっていません"),
     ("Codex: シークレットの読取禁止が Claude Code 側とずれる", m_codex_secret_readable, "`*.pem` が Codex の権限プロファイルで deny になっていません"),
+    ("Codex: ホーム配下の認証情報の deny が Claude Code 側とずれる", m_codex_home_credential_readable, "`~/.aws` が Codex の権限プロファイルで deny になっていません"),
+    ("ホーム配下の認証情報が両エージェントとも読める", m_claude_home_credential_readable, "ホーム配下の認証情報 `~/.gnupg` が `Read()` deny にありません"),
+    ("sandbox.credentials.preset を project settings に書く", m_credentials_preset_in_project, "`sandbox.credentials.preset` は ~/.claude/settings.json"),
+    ("Interrupt フックに async", m_async_on_interrupt, "`async` は Interrupt では無視されます"),
     ("Codex: プロジェクト設定で無視されるキー", m_codex_ignored_key, "`model_provider` はプロジェクトの config.toml では無視されます"),
     ("Codex: ask に対応する prompt 規則が無い", m_codex_rule_missing_prompt, "Claude Code の ask `Bash(git push *)` に対応する prompt 規則がありません"),
     ("Claude Code の deny に対応する Codex 規則が無い", m_claude_deny_without_codex_rule, "Claude Code の deny `Bash(shutdown *)` に対応する forbidden 規則がありません"),

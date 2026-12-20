@@ -161,7 +161,7 @@ It checks the following deterministically, with no LLM involved.
 - The schema of `evals/evals.json`, the `meta` declaration of workflows, and calls that break determinism
 - The `@AGENTS.md` import in `CLAUDE.md`, line-start `@` in `AGENTS.md`, that every `project-config.md` § either file cites exists, and the combined line count of both
 - `scope-guard.sh` registration on write-capable agents
-- Codex side: hooks registered through the adapter with `--fail-closed` on the blocking ones, `.codex/agents/*.toml` equal to what the source regenerates,
+- Codex side: hooks registered through the adapter with `--fail-closed` and `onFailure: block` on the blocking ones, `.codex/agents/*.toml` equal to what the source regenerates,
   Claude Code's deny / ask matched by the Codex rules and the `Read()` deny list matched by the permission profile, and the harness itself read-only
 - No second copy of the shared core under `.claude/`, and `setup.sh` / `migrate.sh` identical across the two mirrors
 - The hash of `constitution.md` and the file layout parity of both mirrors

@@ -173,6 +173,14 @@ for MIRROR in project-blueprint project-blueprint-en; do
     printf '{"disableAllHooks": true}' > "$T/.claude/settings.local.json"
     run_hook "$H/config-guard.sh" "" "{\"session_id\":\"cg1\",\"source\":\"local_settings\",\"file_path\":\"$T/.claude/settings.local.json\"}" standard >/dev/null
     expect_rc "config-guard: disableAllHooks はブロック(standard でも)" 2 "$RC"
+    # v2.1.353 から user settings の disableAllHooks が project に勝つので、user_settings の変更も止める
+    mkdir -p "$T/home/.claude"
+    printf '{"disableAllHooks": true}' > "$T/home/.claude/settings.json"
+    run_hook "$H/config-guard.sh" "" "{\"session_id\":\"cg1\",\"source\":\"user_settings\",\"file_path\":\"$T/home/.claude/settings.json\"}" standard >/dev/null
+    expect_rc "config-guard: user settings の disableAllHooks もブロック" 2 "$RC"
+    printf '{"permissions":{"deny":[]},"theme":"dark"}' > "$T/home/.claude/settings.json"
+    run_hook "$H/config-guard.sh" "" "{\"session_id\":\"cg1\",\"source\":\"user_settings\",\"file_path\":\"$T/home/.claude/settings.json\"}" standard >/dev/null
+    expect_rc "config-guard: user settings のそれ以外の変更は通過" 0 "$RC"
     printf '{"permissions":{"deny":[]}}' > "$T/.claude/settings.local.json"
     run_hook "$H/config-guard.sh" "" "{\"session_id\":\"cg1\",\"source\":\"local_settings\",\"file_path\":\"$T/.claude/settings.local.json\"}" strict >/dev/null
     expect_rc "config-guard: local の permissions.deny(空配列)はブロック" 2 "$RC"
@@ -350,6 +358,15 @@ for MIRROR in project-blueprint project-blueprint-en; do
     expect_rc "codex-adapter: --fail-closed はフック欠落で止める(onFailure: block の代替)" 2 "$RC"
     run_adapter standard '{}' no-such-hook.sh >/dev/null
     expect_rc "codex-adapter: 観測系はフック欠落でも通す" 0 "$RC"
+    # ブロック系フックが異常終了(0 / 2 以外)したら、検査が済んでいないので止める。握りつぶすと未検査の操作が通る
+    printf '#!/usr/bin/env bash\ncat >/dev/null\nexit 1\n' > "$C/.agents/hooks/crash-hook.sh"
+    run_adapter standard "$(patch_json PreToolUse c1 '*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch')" --fail-closed crash-hook.sh >/dev/null
+    expect_rc "codex-adapter: --fail-closed は apply_patch でのフックの異常終了を止める" 2 "$RC"
+    run_adapter standard '{"hook_event_name":"PreToolUse","tool_name":"Bash","tool_input":{"command":"git status"}}' --fail-closed crash-hook.sh >/dev/null
+    expect_rc "codex-adapter: --fail-closed は Bash でのフックの異常終了を止める" 2 "$RC"
+    run_adapter standard "$(patch_json PostToolUse c1 '*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+b\n*** End Patch')" crash-hook.sh >/dev/null
+    expect_rc "codex-adapter: 観測系はフックが異常終了しても apply_patch を止めない" 0 "$RC"
+    rm -f "$C/.agents/hooks/crash-hook.sh"
     run_adapter standard '{}' --fail-closed ../../outside.sh >/dev/null
     expect_rc "codex-adapter: パス区切りを含むフック名は拒否" 2 "$RC"
 

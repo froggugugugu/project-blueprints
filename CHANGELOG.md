@@ -34,6 +34,89 @@ All notable changes to this project will be documented in this file.
   - テストを 27 → 47 件に増やし、安全策を `main()` 経由で検査する(危険なフラグが引数に無いこと、改ざんされたセッション ID、二重起動、打ち切りなど)。
 - skill 数を 17 → 18、evals 34 → 36・assertions 128 → 137 に更新(README・サイト・`setup.sh` のヘルプ・ルート `CLAUDE.md`)。
 
+### Changed (週次見直し: Claude Code 2.1.347〜2.1.353 / codex-cli 0.178.0〜0.179.0, 2026-12-20)
+
+- **`config-guard.sh`: user settings の `disableAllHooks: true` もセッションへの適用を止める**(JP/EN)。v2.1.353 から
+  `disableAllHooks` は user settings の値が project の `.claude/settings.json` に勝つようになり、セッション中に `~/.claude/settings.json`
+  を書き換えると Layer 1 のフックが全部止まりうる。これまでは project / local settings だけを見ていた。`--hooks` に 4 件追加(266 → 270)。
+  Codex 側は `~/.codex/` がワークスペースの外でサンドボックスから書けないことを 0.179.0 で実測し、`guardrails.md` に記した。
+- **validator: settings-reference の索引(v2.1.353 時点で 264 キー)に合わせた**。managed 専用に `allowMobileSimulatorToolsOutsideSandbox` /
+  `allowNestedModelAccessUnderForceLogin` / `inferenceIdpOidc`、global config に `showNotificationPreviews` を追加。
+  `feedbackDrafts` は 2026-12-07 に削除されたので user / managed 専用キーから削除済みキーへ移し、deprecated の `disableArtifact` /
+  `includeCoAuthoredBy` / `advisorModel` を置き換え先つきで WARN にした。`--test` 100 → 104。
+- **`guardrails.md`: Codex はプロジェクトを信頼する前に `.codex/config.toml` 自体を読まない**ことを実測(0.179.0。`codex doctor` の
+  denied-read rules が 0、`codex sandbox` で `.env` が読めた)し、「信頼前に効くのは rules と権限プロファイル」という記述を直した。
+- **agent memory / auto memory の記述**: v2.1.348 から `MEMORY.md` は厳守すべき指示として渡されないため、`guardrails.md` と
+  `learnings/README.md` の「指示として読む」を直し、守らせる規則は `CLAUDE.md` / `AGENTS.md` に書くと明記した。
+
+### Changed (週次見直し: Claude Code 2.1.338〜2.1.346 / codex-cli 0.175.0〜0.177.4, 2026-12-13)
+
+- **ホーム配下の認証情報を両エージェントで読取禁止にした**(Claude Code・Codex、JP/EN)。Claude Code のサンドボックスは v2.1.341 から
+  `~/.ssh` `~/.aws` `~/.config/gcloud` `~/.azure` `~/.okta` `~/.vault-token` `~/.terraform.d/credentials.tfrc.json` `~/.terraformrc` `~/.gnupg`
+  を既定で隠す(sandbox-reference「Credentials hidden by default」)。本テンプレートはサンドボックスを既定で有効にしないため、同じ 9 対象を
+  `.claude/settings.json` / `settings.minimal.json` の `Read()` deny と、`.codex/config.toml` の権限プロファイル(`"~/.ssh" = "deny"`)に入れた。
+  Codex では、変更前は `codex sandbox -- ls ~/.config/gcloud` が読めた。変更後は 0.162.1 / 0.177.4 とも Permission denied になる(実測)。
+  Codex のサンドボックス内からは SSH 鍵を使う git 操作もできなくなる。
+- **validator: ホーム配下の認証情報の対応を検査**: Codex 側の `[permissions.<profile>.filesystem]` にある `~/` の deny も Claude Code の `Read()` deny と
+  突き合わせる(片方だけなら ERROR)。9 対象のどれかが `Read()` deny に無ければ WARN。
+- **validator: `Interrupt` を正規のフックイベントに追加**(v2.1.335。hooks.md のイベント一覧に載ったことを確認)。`Interrupt` に `async` /
+  `asyncRewake` を付けると無視されるので WARN にする。
+- **validator: project settings では効かないキーを 4 つ追加**: user / managed 専用の `customHeadersHelper`(v2.1.341)・`sandbox.allowNewRepositories`(v2.1.346)・
+  `sandbox.credentials.preset`(v2.1.341)、managed 専用の `desktopMcpServersListScope`(settings-reference の索引、v2.1.346 時点で 260 キー)。`--test` 96 → 100。
+- **guardrails / managed-settings の例を更新**(JP/EN): 「認証情報に組み込みの deny リストは無い」を、v2.1.341 以降の既定の非表示(`preset: "standard"`)に書き直した。
+  `autoAllowBashIfSandboxed` は v2.1.345 以降 auto mode では承認に使われず、分類器が検査することを追記した。
+
+### Changed (週次見直し: Claude Code 2.1.333〜2.1.337 / codex-cli 0.173.0〜0.174.0, 2026-12-06)
+
+- **Codex のブロック系フックに `onFailure: "block"` を追加(JP/EN)**: codex-cli 0.173.0 で、Claude Code と同じ `onFailure`
+  (`continue` / `block`)が command / mcp_tool フックに入った(`codex-rs/protocol/src/hooks.rs`)。`.codex/hooks.json` と `hooks.minimal.json` の
+  `safety-check.sh` と `protect-files.sh` に付けた。0.173 以降は、アダプタ自体を起動できない・タイムアウト・0 と 2 以外の終了コードでも操作が止まる
+  (これまでは素通りした)。0.172 以前はこのキーを黙って無視するので(0.162.1 で実測)、フック本体の欠落を止めるアダプタの `--fail-closed` は残した。
+  `guardrails.md` の「Codex で同じ保証にならない点」を「フェイルクローズは版に依存する」に書き直し、ルート `CLAUDE.md`・README・アダプタのコメントも合わせた。
+  フックの内容が変わるため、導入済みのプロジェクトでは `setup.sh --upgrade` のあと Codex の `/hooks` で信頼し直す必要がある。
+- **`codex-adapter.sh`: `--fail-closed` でフックの異常終了も止める(JP/EN)**: これまでは `apply_patch` をファイルごとに検査する途中で
+  ブロック系フックが 0 / 2 以外で終わっても(クラッシュ)、終了コードを握りつぶして編集を通していた。`onFailure: block` はアダプタの終了コードしか
+  見ないので、0.173 以降でもこの経路は素通りだった。`--fail-closed` のときは 0 / 2 以外をすべて exit 2 にする(Bash の経路・jq が無い経路も同じ。
+  0.172 以前でも効く)。観測系フックはこれまでどおり作業を止めない。`--hooks` に 6 件追加(260 → 266)。
+- **validator: Codex の `onFailure` を検査(JP/EN 共通)**: これまで「Claude Code 専用のキー」として WARN していたのをやめた。
+  ブロック系 2 本に `onFailure: block` が無ければ WARN、値が `continue` / `block` 以外なら ERROR、SessionEnd・PreModelRequest・PostModelRequest と
+  async フックへの `block` は ERROR にした。0.173 以降はこの組み合わせのフックを警告付きで読み込まない(`codex-rs/hooks/src/engine/discovery.rs`、
+  0.174.0 の app-server `hooks/list` で実測)。
+- **validator: managed 専用キーを 3 つ追加**: `allowedAdminConsoleOrgUUIDs`(v2.1.336)、`disableWindowsBashCommandSplit`(v2.1.335)、
+  `attributionProjectPolicy`(v2.1.305。前回までの突き合わせから漏れていた)。settings-reference の索引(v2.1.337 時点で 255 キー)と既知キーの表を
+  機械的に突き合わせ、ほかに差分が無いことを確かめた。`--test` 92 → 96。
+- **実機で確かめたこと(codex-cli 0.174.0)**: rules の判定(`codex execpolicy check`。`git push` / `npm publish` / `terraform apply` は `prompt`、`ls` は非該当)、
+  `.git` `.agents` `.codex` `.claude/settings.json` の読取専用・`.env` の読取禁止・ネットワーク遮断(`codex sandbox -- <cmd>`)、`codex doctor` の
+  denied-read rules 16、`AGENTS.md`・`developer_instructions`・skill 15 本の読込(`codex debug prompt-input`。0.162.1 / 0.172.0 も同じ 15 本)。
+  0.172.0 から skill のパーサ・hook イベント 14 種に変更が無く、execpolicy と `apply_patch` の差分はリファクタリングだけであること(ソースの差分)。
+
+### Changed (週次見直し: Claude Code 2.1.330〜2.1.332 / codex-cli 0.172.0, 2026-11-27)
+
+- **validator: `PreSkillShellCommand` を正規のフックイベントに追加**(v2.1.332)。skill の埋め込みシェルコマンド(`` !`cmd` ``)の直前に発火し、
+  PreToolUse はこのコマンドでは発火しない。これまでは登録すると「公式のフックイベント名ではありません」の ERROR になっていた。
+  `if` が効くイベントと、ブロック系フックに `onFailure: block` を求めるイベントにも加えた(hooks.md)。
+  テンプレートの `settings.json` への `safety-check.sh` の登録は、このリポジトリの `protect-files.sh` が編集を止めたため入れていない(PR の「要相談」)。
+- **validator: skill の予約名を現行の仕様に合わせた**: `claude-ai` の予約は v2.1.283 で取り消されていたため ERROR の対象から外した(誤検出の削除)。
+  `anthropic-skills:<名前>` の形と大文字小文字の違いも予約として扱い、フォルダ名 `synced`(claude.ai から同期した skill の置き場所)を ERROR、
+  computer use を有効にした Mac で予約される `computer-use`(v2.1.332)を WARN にした(skills.md「Names reserved for synced skills」)。
+- **validator: managed 専用キーに `disableDirectMcpSkills` と `enforceAnthropicSignIn` を追加**(settings-reference の索引、v2.1.332 時点で 251 キー)。
+  project / local settings に書いても効かないことを WARN で知らせる。`--test` 87 → 92。
+- **実機で確かめたこと(codex-cli 0.172.0)**: rules の判定(`codex execpolicy check`。`git push` / `npm publish` / `terraform apply` は `prompt`、`ls` は非該当)、
+  `AGENTS.md` と skill 15 本の読込(`codex debug prompt-input`。手動起動限定の 2 本は出ない)。0.171.0 からフック・execpolicy・`apply_patch`・
+  skill のパーサに変更が無いこと(ソースの差分)。
+
+### Added (週次見直し: Claude Code 2.1.329 / codex-cli 0.171.0, 2026-11-20)
+
+- **validator: Codex が黙って読み込まない skill を検出**: `name` が 64 字を超える skill と、`description` が無く `when_to_use` だけの skill を ERROR、
+  `name` が Agent Skills 標準の形(小文字の英数字とハイフン。先頭・末尾・連続のハイフンは不可)でない skill を WARN にする。
+  codex-cli 0.171.0 の実測では、前の 2 つは一覧に出ず、警告も出なかった(`codex-rs/skills/src/parser.rs`)。Claude Code は `description` を
+  「推奨」として扱い本文の先頭行で代用するため、共有の `.agents/skills/` に置いた skill が片方のエージェントでだけ消える。
+  標準の形でない名前(大文字・アンダースコア)は 0.171.0 では読み込まれたので WARN に留めた。`--test` 84 → 87。
+- **`harness-authoring.md`(JP/EN)**: 「2 つのエージェントで共有する」に、上の `name` / `description` の規則を 1 行追加。
+- **実機で確かめたこと(codex-cli 0.171.0)**: 0.170.0 からフック・rules・`apply_patch`・ハーネスが使う設定キーに変更が無いこと(ソースの差分)、
+  `.git` `.agents` `.codex` `.claude/settings.json` の読取専用とネットワーク遮断(`codex sandbox -- <cmd>`)、`codex doctor` の denied-read rules 16、
+  `prompt` 規則の判定(`codex execpolicy check`)、`AGENTS.md`・`developer_instructions`・skill 15 本の読込(`codex debug prompt-input`)。
+
 ### Changed (週次見直し: Claude Code 2.1.326〜2.1.328 / codex-cli 0.163〜0.170, 2026-11-19)
 
 - **Codex の `:workspace` 継承の実測を更新(JP/EN)**: codex-cli 0.170.0 で測り直すと、`extends = ":workspace"` だけで `.git` `.agents` `.codex` が

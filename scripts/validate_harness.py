@@ -42,23 +42,34 @@ import sync_codex_agents  # noqa: E402 - .claude/agents/*.md → .codex/agents/*
 # ── 公式仕様の enum(docs.claude.com 準拠) ──────────────────────────────
 HOOK_EVENTS = {
     "SessionStart", "Setup", "InstructionsLoaded", "UserPromptSubmit",
-    "UserPromptExpansion", "MessageDisplay", "PreToolUse", "PermissionRequest",
+    "UserPromptExpansion", "PreSkillShellCommand", "MessageDisplay", "PreToolUse", "PermissionRequest",
     "PostToolUse", "PostToolUseFailure", "PostToolBatch", "PermissionDenied",
     "Notification", "SubagentStart", "SubagentStop", "TaskCreated",
     "TaskCompleted", "Stop", "StopFailure", "TeammateIdle", "ConfigChange",
     "CwdChanged", "DirectoryAdded", "FileChanged", "WorktreeCreate",
     "WorktreeRemove", "PreCompact", "PostCompact", "PreModelSwitch",
     "PostModelSwitch", "SessionEnd", "Elicitation", "ElicitationResult",
+    "Interrupt",  # v2.1.335。hooks.md のイベント一覧に載ったのを 2026-12-13(v2.1.346)に確認
 }
+# Interrupt では `async` / `asyncRewake` が無視される(hooks.md)。書いても同期で走る
+ASYNC_IGNORED_EVENTS = {"Interrupt"}
 HOOK_TYPES = {"command", "http", "mcp_tool", "prompt", "agent"}
 # `if`(権限ルール構文でフックの発火を絞る)が効くのはツール系イベントだけ。他に書くとフックが一切走らない。
-HOOK_IF_EVENTS = {"PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied"}
+HOOK_IF_EVENTS = {"PreToolUse", "PostToolUse", "PostToolUseFailure", "PermissionRequest", "PermissionDenied",
+                  "PreSkillShellCommand"}
 # Layer 1 のブロック系フック。起動失敗・タイムアウトで操作が素通りしないよう `onFailure: block`(v2.1.295)を要求する
 FAIL_CLOSED_SCRIPTS = {"safety-check.sh", "protect-files.sh", "config-guard.sh", "scope-guard.sh"}
-FAIL_CLOSED_EVENTS = {"PreToolUse", "ConfigChange"}
+# PreSkillShellCommand(v2.1.332): skill の埋め込みシェルコマンド(!`cmd`)の直前。PreToolUse はこのコマンドでは発火しない
+FAIL_CLOSED_EVENTS = {"PreToolUse", "ConfigChange", "PreSkillShellCommand"}
 ON_FAILURE_VALUES = {"continue", "block"}
-# skill / agent / workflow のフォルダ名として予約されている名前空間(v2.1.282)。置いても読み込まれない。
-RESERVED_NAMESPACES = {"anthropic-skills", "claude-ai"}
+# claude.ai 同期用に予約された名前空間(v2.1.282)。この名前か `anthropic-skills:` で始まる skill / agent / workflow は読み込まれない。
+# `claude-ai` の予約は v2.1.283 で取り消された(skills.md の「Names reserved for synced skills」は anthropic-skills だけを挙げる)。
+RESERVED_NAMESPACES = {"anthropic-skills"}
+# skill フォルダ名として予約された名前(大文字小文字を問わない)。`synced` は ~/.claude/skills/synced/(claude.ai から同期した skill)に使われ、
+# 同名の skill は読み込まれない(skills.md)。
+RESERVED_SKILL_FOLDERS = {"synced"}
+# computer use を有効にした Mac でだけ予約される skill 名(v2.1.332)。その環境では読み込まれないため WARN に留める。
+PLATFORM_RESERVED_SKILL_NAMES = {"computer-use"}
 # project / local settings の env から読まれない変数(v2.1.251 / v2.1.282)。書いても効かない。
 PROJECT_IGNORED_ENV = {"CLAUDE_CONFIG_DIR", "CLAUDE_CODE_TMPDIR", "TMPDIR", "CLAUDE_CODE_ENABLE_TELEMETRY"}
 CACHE_TTLS = {"5m", "1h"}
@@ -84,7 +95,7 @@ PERMISSION_KEYS = {
 USER_OR_MANAGED_KEYS = {
     "askUserQuestionTimeout", "appendPlugins", "autoContinueAtUsageLimit", "autoMode.classifyAllShell",
     "axScreenReader", "bashEditDiffEnabled", "desktopSessionCleanupPeriodDays", "dialogExpiry",
-    "feedbackDrafts", "footerLinksRegexes", "forceLoginGatewayUrl", "modelPicker",
+    "footerLinksRegexes", "forceLoginGatewayUrl", "modelPicker",
     "permissions.denyInsteadOfPrompting", "prependPlugins", "processWrapper",
     "sandbox.allowAppleEvents", "sandbox.allowNestedUserNamespaces", "sandbox.credentials.allowPlaintextInject",
     "sandbox.credentials.awsPairs", "sandbox.credentials.sigv4", "sandbox.filesystem.disabled",
@@ -96,12 +107,13 @@ USER_LOCAL_OR_MANAGED_KEYS = {
     "skipDangerousModePermissionPrompt", "syncClaudeAiPlugins", "syncClaudeAiSkills", "useAutoModeDuringPlan",
 }
 MANAGED_ONLY_KEYS = {
-    "allowAllClaudeAiMcps", "allowClaudeInChromeWithManagedMcp", "allowedChannelPlugins", "allowedProviders",
+    "allowAllClaudeAiMcps", "allowClaudeInChromeWithManagedMcp", "allowedAdminConsoleOrgUUIDs", "allowedChannelPlugins",
+    "allowedProviders", "attributionProjectPolicy",
     "allowManagedHooksOnly", "allowManagedMcpServersOnly", "allowManagedPermissionRulesOnly",
     "availableModelsMatch", "blockedMarketplaces", "browserExternalPageTools", "channelsEnabled", "claudeMd",
     "deniedModels", "disableBrowserExternalNavigation", "disableCommandPluginSources",
-    "disableDesktopLocalSessions", "disableMobileSimulatorTools", "disableRemotePreviewScripts",
-    "disableSideloadFlags", "forceRemoteSettingsRefresh", "gatewayInternalNetworks", "managedMcpServers",
+    "disableDesktopLocalSessions", "disableDirectMcpSkills", "disableMobileSimulatorTools", "disableRemotePreviewScripts",
+    "disableSideloadFlags", "disableWindowsBashCommandSplit", "enforceAnthropicSignIn", "forceRemoteSettingsRefresh", "gatewayInternalNetworks", "managedMcpServers",
     "managedSourcesBehavior", "modelPricing", "parentSettingsBehavior", "pluginSuggestionMarketplaces",
     "pluginTrustMessage", "policyHelper", "requiredMaximumVersion", "requiredMinimumVersion",
     "sandbox.bwrapPath", "sandbox.filesystem.allowManagedReadPathsOnly", "sandbox.network.allowManagedDomainsOnly",
@@ -114,14 +126,33 @@ GLOBAL_CONFIG_KEYS = {
     "copyOnSelect", "defaultToAgentsView", "diffTool", "externalEditorContext", "leftArrowOpensAgents",
     "permissionExplainerEnabled", "prStatusFooterEnabled", "teammateDefaultModel",
 }
-# 削除済み・無視されるようになったキー(書いても効かない)
+# settings-reference の索引に 2026-12-20(v2.1.353)時点で増えていたキー。索引の Scope 列の表記は
+# 「Managed only」から「Managed」に変わった(機械的な突き合わせで拾うときの注意)
+MANAGED_ONLY_KEYS |= {
+    "allowMobileSimulatorToolsOutsideSandbox", "allowNestedModelAccessUnderForceLogin",
+    "inferenceIdpOidc",  # v2.1.347
+}
+GLOBAL_CONFIG_KEYS |= {"showNotificationPreviews"}
+# 削除済み・無視されるようになったキー(書いても効かない)と、置き換え先がある deprecated のキー
 REMOVED_SETTINGS = {
     "subagentStatusLine": "v2.1.323 で削除されました(subagent の行は常に既定の表示)",
     "pluginDigests": "v2.1.325 で deprecated になり無視されます",
     # settings-reference の索引で「効果なし / 削除済み」とされているキー(2026-11-19 時点, v2.1.328)
     "keybindingFlavor": "v2.1.261 で deprecated になり効果がありません(単語編集のキーは常に readline の流儀)",
     "taskOutputMaxChars": "v2.1.277 で TaskOutput ツールとともに削除されました",
+    # 2026-12-20(v2.1.353)の索引で削除 / deprecated とされたキー
+    "feedbackDrafts": "2026-12-07 に Claude が下書きするフィードバック機能とともに削除されました",
+    "disableArtifact": "deprecated です — `enableArtifact: false` を使ってください",
+    "includeCoAuthoredBy": "deprecated です — `attribution` を使ってください",
+    "advisorModel": "deprecated です(advisor ツールは 2027-01 に停止)",
 }
+# settings-reference の索引に 2026-12-13(v2.1.346)時点で増えていたキー。project 側に書いても無視される
+USER_OR_MANAGED_KEYS |= {
+    "customHeadersHelper",            # v2.1.341
+    "sandbox.allowNewRepositories",   # v2.1.346
+    "sandbox.credentials.preset",     # v2.1.341。既定 "standard"(~/.ssh などを隠す)
+}
+MANAGED_ONLY_KEYS |= {"desktopMcpServersListScope"}
 # 旧世代モデル向けの書き方(公式 best-practices「What you can stop doing」)。コードスパン・コードブロックの中は数えない
 # (`CRITICAL` は脆弱性・ライセンスの重大度ラベルとして正当に使うので対象外)
 LEGACY_EMPHASIS_RE = re.compile(r"\b(IMPORTANT|YOU MUST)\b")
@@ -130,7 +161,7 @@ LEGACY_THINK_RE = re.compile(r"(?i)\b(think hard(?:er)?|be thorough)\b")
 # ファイルパス権限は Edit(path) / Read(path) だけが参照される。
 # 下記ツールにパス指定を書いても一切参照されず、起動時に警告が出る。
 # ── Codex 側の仕様(developers.openai.com/codex の hooks / config-reference / rules。2026-11-14 / codex-cli 0.162。
-#    2026-11-19 に 0.170.0 のソースと実機で再確認: イベント 14 種・ハーネスが使う config キーに変更なし)──
+#    2026-11-19 に 0.170.0、2026-12-06 に 0.174.0 のソースと実機で再確認: イベント 14 種に変更なし。0.173.0 で onFailure が入った)──
 CODEX_HOOK_EVENTS = {
     "SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "PreToolUse", "PermissionRequest",
     "PostToolUse", "PreModelRequest", "PostModelRequest", "PreCompact", "PostCompact",
@@ -139,7 +170,11 @@ CODEX_HOOK_EVENTS = {
 CODEX_HOOK_TYPES = {"command", "mcp_tool"}      # prompt / agent は解釈されるが実行されない
 CODEX_NO_MATCHER_EVENTS = {"UserPromptSubmit", "Stop", "Interrupt", "PreModelRequest", "PostModelRequest"}
 CODEX_BLOCKING_SCRIPTS = {"safety-check.sh", "protect-files.sh"}
-CODEX_CLAUDE_ONLY_HOOK_KEYS = {"onFailure", "if", "continueOnBlock", "once"}
+CODEX_CLAUDE_ONLY_HOOK_KEYS = {"if", "continueOnBlock", "once"}
+# `onFailure`(command / mcp_tool フック)は codex-cli 0.173.0 で入った。0.172 以前は黙って無視する(0.162.1 で実測)。
+# `block` を付けられないイベント・async フックに付けると、0.173 以降はそのフックを警告付きで読み込まない
+# (codex-rs/hooks/src/engine/discovery.rs。0.174.0 の hooks/list で実測)
+CODEX_ON_FAILURE_UNSUPPORTED_EVENTS = {"SessionEnd", "PreModelRequest", "PostModelRequest"}
 CODEX_SESSION_END_MAX_TIMEOUT = 3               # SessionEnd / Interrupt は既定 1 秒・上限 3 秒
 # プロジェクトの .codex/config.toml に書いても無視されるキー(ユーザー設定にだけ効く)
 CODEX_PROJECT_IGNORED_KEYS = {
@@ -150,6 +185,12 @@ CODEX_PROJECT_IGNORED_KEYS = {
 # 0.170.0 の実測では継がれたが、対応する最小の版が 0.162 なので明示を要求し続ける)
 CODEX_PROTECTED_PATHS = (".git", ".agents", ".codex", ".claude/settings.json")
 CODEX_ADAPTER_REL = ".agents/hooks/lib/codex-adapter.sh"
+# ホーム配下の認証情報の場所。Claude Code のサンドボックスが v2.1.341 から既定で隠す一覧(sandbox-reference
+# 「Credentials hidden by default」)と同じ。ハーネスはサンドボックスを既定で有効にしないので、両エージェントの読取禁止に明示する
+HOME_CREDENTIAL_PATHS = (
+    "~/.ssh", "~/.aws", "~/.config/gcloud", "~/.azure", "~/.okta", "~/.vault-token",
+    "~/.terraform.d/credentials.tfrc.json", "~/.terraformrc", "~/.gnupg",
+)
 CODEX_ADAPTER_RE = re.compile(r"/\.agents/hooks/lib/codex-adapter\.sh\"?\s+(--fail-closed\s+)?([\w.-]+\.sh)")
 # .claude/ に実体を置かないもの(原本は .agents/。Claude Code 用には setup.sh がリンクする)
 SHARED_VIA_LINK = ("skills", "rules")
@@ -161,6 +202,10 @@ CLAUDE_MD_SOFT_LIMIT = 200   # constitution §6 目安
 CLAUDE_MD_HARD_LIMIT = 220   # constitution §6 ハード上限
 SKILL_DESC_LIMIT = 1536      # description + when_to_use はこの文字数で切り詰められる
 SPEC_DESC_LIMIT = 1024       # Agent Skills 標準(agentskills.io)の description 上限
+# Agent Skills 標準の name: 小文字の英数字とハイフンだけ、先頭・末尾・連続のハイフンは不可、64 字以内。
+# Codex は 64 字を超える name と、description の無い skill を読み込まない(codex-rs/skills/src/parser.rs。0.171.0 で実測)
+SPEC_NAME_LIMIT = 64
+SPEC_NAME_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 REFERENCE_TOC_LINES = 100    # これを超える参照ファイルは冒頭に目次を置く(skill authoring best practices)
 SKILL_BODY_WARN_LINES = 300  # 公式上限は 500 行。詳細は references/ に分けて 300 行以内を目安にする
 SCOPE_GUARD_SCOPES = {"docs", "output", "tests"}
@@ -346,6 +391,12 @@ def check_settings(root: Path, rep: Report) -> set[str]:
     return referenced
 
 
+def is_reserved_namespace(name: str) -> bool:
+    """`anthropic-skills` itself or any `anthropic-skills:<x>` name (compared without case)."""
+    n = name.strip().lower()
+    return any(n == r or n.startswith(r + ":") for r in RESERVED_NAMESPACES)
+
+
 def check_hook_handler(where: str, hook: dict, rep: Report, event: str = "") -> None:
     """Validate one hook handler object against the official field list."""
     htype = hook.get("type")
@@ -378,6 +429,8 @@ def check_hook_handler(where: str, hook: dict, rep: Report, event: str = "") -> 
         val = hook.get(key)
         if val is not None and not isinstance(val, bool):
             rep.error(where, f"`{key}: {val}` は true / false のみ指定できます")
+        elif val is True and key != "once" and event in ASYNC_IGNORED_EVENTS:
+            rep.warn(where, f"`{key}` は {event} では無視されます(同期で走ります。hooks.md)")
     timeout = hook.get("timeout")
     if timeout is not None and (not isinstance(timeout, (int, float)) or timeout <= 0):
         rep.error(where, f"`timeout: {timeout}` は正の秒数である必要があります")
@@ -502,7 +555,7 @@ def check_agents(root: Path, skill_names: set[str], rep: Report) -> None:
             rep.error(where, f"`name: {name}` に `:` が含まれます — プラグイン用に予約されており読み込まれません")
         elif not re.fullmatch(r"[a-z0-9-]+", name):
             rep.error(where, f"`name: {name}` は小文字英数字とハイフンのみ使えます")
-        if name in RESERVED_NAMESPACES or p.stem in RESERVED_NAMESPACES:
+        if is_reserved_namespace(name) or is_reserved_namespace(p.stem):
             rep.error(where, f"`{name}` は claude.ai 同期用に予約された名前空間です(v2.1.282)。ローカル定義は読み込まれません")
 
         if not str(fm.get("description", "")).strip():
@@ -582,12 +635,26 @@ def check_skills(root: Path, rep: Report) -> set[str]:
         name = str(fm.get("name", p.parent.name)).strip()
         if name and name != p.parent.name:
             rep.warn(where, f"`name: {name}` がディレクトリ名 `{p.parent.name}` と異なります")
-        if p.parent.name in RESERVED_NAMESPACES:
+        if is_reserved_namespace(p.parent.name) or is_reserved_namespace(name):
             rep.error(where, f"`{p.parent.name}` は claude.ai 同期用に予約された名前空間です(v2.1.282)。この skill は読み込まれません")
+        if p.parent.name.lower() in RESERVED_SKILL_FOLDERS:
+            rep.error(where, f"`{p.parent.name}` は claude.ai から同期した skill の置き場所として予約された名前です — この skill は読み込まれません")
+        if name.lower() in PLATFORM_RESERVED_SKILL_NAMES or p.parent.name.lower() in PLATFORM_RESERVED_SKILL_NAMES:
+            rep.warn(where, f"`{name}` は computer use を有効にした Mac で予約される skill 名です(v2.1.332) — その環境では読み込まれません")
+
+        if len(name) > SPEC_NAME_LIMIT:
+            rep.error(where, f"`name` が {len(name)} 文字です — Codex は {SPEC_NAME_LIMIT} 文字を超える skill を読み込みません"
+                             "(Agent Skills 標準の上限。Claude Code でだけ動く skill になります)")
+        elif name and not SPEC_NAME_RE.match(name):
+            rep.warn(where, f"`name: {name}` が Agent Skills 標準の形ではありません"
+                            "(小文字の英数字とハイフンだけ。先頭・末尾・連続のハイフンは不可)")
 
         desc = str(fm.get("description", "")) + str(fm.get("when_to_use", ""))
         if not desc.strip():
             rep.error(where, "`description` が未設定です")
+        elif not str(fm.get("description") or "").strip():
+            rep.error(where, "`description` がありません(`when_to_use` だけでは足りません) — Codex は description の無い skill を読み込みません"
+                             "(Claude Code でだけ動く skill になります)")
         elif len(desc) > SKILL_DESC_LIMIT:
             rep.warn(where, f"description + when_to_use が {len(desc)} 文字 — 一覧では {SKILL_DESC_LIMIT} 文字で切り詰められます")
 
@@ -1193,6 +1260,12 @@ def check_codex_hooks(root: Path, rep: Report) -> set[str]:
                         rep.error(where, f"{event} のフック type `{htype}` は Codex では実行されません(command / mcp_tool のみ)")
                     for key in sorted(CODEX_CLAUDE_ONLY_HOOK_KEYS & set(hook)):
                         rep.warn(where, f"{event} のフックにある `{key}` は Claude Code 専用のキーです(Codex は解釈しません)")
+                    on_failure = hook.get("onFailure")
+                    if on_failure is not None and on_failure not in ON_FAILURE_VALUES:
+                        rep.error(where, f"{event} の onFailure `{on_failure}` は不正です(continue / block のみ)")
+                    elif on_failure == "block" and (event in CODEX_ON_FAILURE_UNSUPPORTED_EVENTS or hook.get("async")):
+                        rep.error(where, f"{event} の{' async' if hook.get('async') else ''}フックに onFailure: block は付けられません"
+                                         " — codex-cli 0.173 以降はこのフックを読み込まずに捨てます")
                     timeout = hook.get("timeout")
                     if event in ("SessionEnd", "Interrupt") and isinstance(timeout, (int, float)) and timeout > CODEX_SESSION_END_MAX_TIMEOUT:
                         rep.warn(where, f"{event} の timeout {timeout} 秒は上限({CODEX_SESSION_END_MAX_TIMEOUT} 秒)を超えています")
@@ -1210,7 +1283,10 @@ def check_codex_hooks(root: Path, rep: Report) -> set[str]:
                     if event == "PreToolUse" and script in CODEX_BLOCKING_SCRIPTS:
                         blocking_seen.add(script)
                         if not m.group(1):
-                            rep.warn(where, f"PreToolUse のブロック系フック({script})に `--fail-closed` がありません — フック本体が無いとき操作が素通りします(Codex には onFailure: block が無い)")
+                            rep.warn(where, f"PreToolUse のブロック系フック({script})に `--fail-closed` がありません — フック本体が無いとき操作が素通りします")
+                        if on_failure != "block":
+                            rep.warn(where, f"PreToolUse のブロック系フック({script})に `onFailure: block` がありません"
+                                            " — アダプタ自体が起動できない・タイムアウトしたとき操作が素通りします(codex-cli 0.173 以降で有効)")
         for script in sorted(CODEX_BLOCKING_SCRIPTS - blocking_seen):
             rep.error(where, f"PreToolUse に {script} が登録されていません — Layer 1 のブロック系フックは Codex 側にも必要です(constitution ⑤)")
     return referenced
@@ -1257,7 +1333,12 @@ def check_codex_config(root: Path, rep: Report) -> dict[str, object]:
                              "(`extends = \":workspace\"` だけでは、codex-cli 0.162 系で保護が継がれません。0.162.1 実測)")
     if tables.get(f"permissions.{profile}.network", {}).get("enabled") is True:
         rep.warn(where, "権限プロファイルがネットワークを常時許可しています — 外向き通信は都度の確認に任せるのが既定です")
-    return {k: v for k, v in roots_table.items() if v == "deny"}
+    denied = {k: v for k, v in roots_table.items() if v == "deny"}
+    # ホーム配下の認証情報(`"~/.ssh" = "deny"`)はワークスペースの外なので filesystem 直下に書く。
+    # 0.162.1 / 0.177.4 の `codex sandbox` で読取が止まることを実測(2026-12-13)
+    fs_table = tables.get(f"permissions.{profile}.filesystem", {})
+    denied.update({k: v for k, v in fs_table.items() if k.startswith("~/") and v == "deny"})
+    return denied
 
 
 def parse_codex_rules(path: Path, rep: Report) -> list[tuple[list, str]]:
@@ -1362,6 +1443,9 @@ def check_codex_parity(root: Path, codex_deny: dict[str, object], rep: Report) -
         return key[3:] if key.startswith("**/") else key
 
     claude_keys = {k for k in (claude_key(r) for r in perms.get("deny", [])) if k}
+    for key in HOME_CREDENTIAL_PATHS:
+        if key not in claude_keys:
+            rep.warn(str(settings), f"ホーム配下の認証情報 `{key}` が `Read()` deny にありません — サンドボックスを使わない構成では読めてしまいます")
     codex_keys = {codex_key(k) for k in codex_deny}
     config = str(root / ".codex/config.toml")
     for key in sorted(claude_keys - codex_keys):

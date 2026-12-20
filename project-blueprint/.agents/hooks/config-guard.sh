@@ -7,7 +7,8 @@
 #      testreport/config-changes/<session>.jsonl に記録する(可観測性)
 #   2. project / local settings の変更が 3 層防御(constitution ⑤)を弱める場合は
 #      exit 2 で「その変更をセッションに適用させない」:
-#        - disableAllHooks: true(フック群の一括停止)
+#        - disableAllHooks: true(フック群の一括停止)。v2.1.353 から user settings の値が
+#          project の .claude/settings.json に勝つので、セッション中の ~/.claude/settings.json の変更も止める
 #        - settings.local.json に permissions.deny を定義(共有 deny の上書き。空配列も含む)
 #        - .claude/settings.json から Layer 1 のブロック系フック
 #          (safety-check.sh / protect-files.sh)が消える、またはその登録から
@@ -43,9 +44,9 @@ SID="$(printf '%s' "$INPUT" | jq -r '.session_id // "unknown"' 2>/dev/null || ec
 SID="$(printf '%s' "$SID" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-8)"
 [[ -z "$SID" ]] && SID="unknown"
 
-# ── 弱体化の判定(project / local settings のときだけ。ファイルが読めなければ通す)──
+# ── 弱体化の判定(project / local settings。disableAllHooks だけは user settings も。ファイルが読めなければ通す)──
 VIOLATIONS=()
-if [[ ( "$SOURCE" == "project_settings" || "$SOURCE" == "local_settings" ) && -n "$FILE" && -f "$FILE" ]]; then
+if [[ ( "$SOURCE" == "project_settings" || "$SOURCE" == "local_settings" || "$SOURCE" == "user_settings" ) && -n "$FILE" && -f "$FILE" ]]; then
     if jq -e . "$FILE" >/dev/null 2>&1; then
         if jq -e '.disableAllHooks == true' "$FILE" >/dev/null 2>&1; then
             VIOLATIONS+=("disableAllHooks: true(フック群の一括停止 — constitution ⑤)")
