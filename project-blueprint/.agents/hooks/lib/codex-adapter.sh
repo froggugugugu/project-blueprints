@@ -17,7 +17,9 @@
 #   "$(git rev-parse --show-toplevel)/.agents/hooks/lib/codex-adapter.sh" [--fail-closed] <hook.sh> [args...]
 #
 # --fail-closed: フック本体が見つからないときに exit 2 で止める(ブロック系フック用)。
-#   Codex には Claude Code の `onFailure: "block"` に当たる設定が無いため、ここで代替する。
+#   `.codex/hooks.json` の `onFailure: "block"` は codex-cli 0.173.0 以降でしか効かない(それより前は無視される)ため、
+#   フック本体の欠落はここでも止める。アダプタ自体を起動できない場合は 0.173 以降の onFailure だけが止める。
+#   フックが 0(許可)と 2(ブロック)以外で終わった場合(異常終了)も、検査が済んでいないので exit 2 で止める。
 #   付けない場合は通過させる(観測系フックが壊れても作業を止めない)。
 # ==============================================================================
 
@@ -42,6 +44,15 @@ give_up() {
         exit 2
     fi
     exit 0
+}
+
+# --fail-closed: フックが 0 / 2 以外で終わったら(異常終了)検査が済んでいないので止める。付けていなければ終了コードをそのまま返す
+finish() {
+    if [[ $FAIL_CLOSED -eq 1 && $1 -ne 0 && $1 -ne 2 ]]; then
+        echo "codex-adapter: ブロック系フック(${HOOK})が想定外の終了コード $1 で終わりました。検査できていない操作は通せないため止めました" >&2
+        exit 2
+    fi
+    exit "$1"
 }
 
 # フック名はファイル名だけを受け付ける(パス区切りを含む指定で .agents/hooks/ の外を実行させない)
@@ -77,7 +88,7 @@ if ! command -v jq &>/dev/null; then
         exit 2
     fi
     run_hook "$INPUT" "$@"
-    exit $?
+    finish $?
 fi
 
 SID="$(printf '%s' "$INPUT" | jq -r '.session_id // empty' 2>/dev/null || true)"
@@ -151,11 +162,19 @@ if [[ "$TOOL" == "apply_patch" ]]; then
                 *)  abs="$CWD/$rel" ;;
             esac
             one="$(printf '%s' "$INPUT" | jq -c --arg p "$abs" '.tool_name = "Edit" | .tool_input = ((.tool_input // {}) + {file_path: $p})' 2>/dev/null)"
-            [[ -n "$one" ]] || continue
+            if [[ -z "$one" ]]; then
+                # 変換できない入力はフックに渡せない。ブロック系は検査できない編集を通さない
+                [[ $FAIL_CLOSED -eq 1 ]] && finish 1
+                continue
+            fi
             out="$(run_hook "$one" "$@")"
             rc=$?
             if [[ $rc -eq 2 ]]; then
                 exit 2
+            fi
+            # ブロック系フックの異常終了(0 / 2 以外)を握りつぶすと、検査されなかったファイルへの編集が通ってしまう
+            if [[ $FAIL_CLOSED -eq 1 && $rc -ne 0 ]]; then
+                finish "$rc"
             fi
             ctx="$(printf '%s' "$out" | jq -r '.hookSpecificOutput.additionalContext // empty' 2>/dev/null || true)"
             if [[ -n "$ctx" ]]; then
@@ -184,4 +203,4 @@ fi
 if [[ -n "$OUT" ]]; then
     printf '%s\n' "$OUT"
 fi
-exit $RC
+finish $RC
