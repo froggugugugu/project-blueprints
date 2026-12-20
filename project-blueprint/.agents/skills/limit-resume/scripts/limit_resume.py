@@ -381,7 +381,7 @@ class State:
 
 # ── ランナー ─────────────────────────────────────────────────
 
-def run_agent(cmd: list[str], timeout: float) -> tuple[int, str, str]:
+def run_agent(cmd: list[str], timeout: float, env: dict | None = None) -> tuple[int, str, str]:
     """エージェントを実行して (終了コード, stdout, stderr) を返す。
 
     子を独自のプロセスグループで起動し、タイムアウトや中断(Ctrl-C)のときはグループごと止める。
@@ -389,7 +389,7 @@ def run_agent(cmd: list[str], timeout: float) -> tuple[int, str, str]:
     """
     group = hasattr(os, "killpg")
     p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                         text=True, start_new_session=group)
+                         text=True, start_new_session=group, env=env)
 
     def kill() -> None:
         try:
