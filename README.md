@@ -160,7 +160,7 @@ LLM を使わず決定論的に、次を検査する。
 - `evals/evals.json` のスキーマ、workflow の `meta` 宣言と決定論を壊す関数
 - `CLAUDE.md` の `@AGENTS.md` 取り込み、`AGENTS.md` の行頭 `@`、両ファイルが引く `project-config.md` の §番号の実在、2 ファイル合計の行数
 - 書込可能な agent の `scope-guard.sh` 登録
-- Codex 側: フックがアダプタ経由で登録されブロック系が `--fail-closed` か、`.codex/agents/*.toml` が原本から生成し直した内容と一致するか、
+- Codex 側: フックがアダプタ経由で登録されブロック系が `--fail-closed` と `onFailure: block` を持つか、`.codex/agents/*.toml` が原本から生成し直した内容と一致するか、
   Claude Code の deny / ask と Codex の rules、`Read()` deny と権限プロファイルが対応しているか、ハーネス自体が読取専用になっているか
 - 共通の核が `.claude/` 側に二重に置かれていないか、`setup.sh` と `migrate.sh` が日英で同一か
 - `constitution.md` のハッシュ、日英ミラーの構成一致

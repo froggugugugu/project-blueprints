@@ -352,6 +352,14 @@ def m_new_managed_only_key(root: Path) -> None:
     p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
 
 
+def m_admin_console_managed_key(root: Path) -> None:
+    # v2.1.336 の managed 専用キー(settings-reference の索引、v2.1.337 時点で 255 キー)
+    p = root / ".claude/settings.json"
+    cfg = json.loads(p.read_text())
+    cfg["allowedAdminConsoleOrgUUIDs"] = ["00000000-0000-0000-0000-000000000000"]
+    p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
+
+
 def m_skill_shell_if_ok_but_unknown_event(root: Path) -> None:
     # PreSkillShellCommand は正規のイベント(v2.1.332)で `if` も効く。ここでは onFailure の欠落だけを検出させる
     p = root / ".claude/settings.json"
@@ -543,7 +551,28 @@ def m_codex_hook_missing_script(root: Path) -> None:
 
 def m_codex_claude_only_hook_key(root: Path) -> None:
     def fn(cfg):
-        cfg["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"] = "block"
+        cfg["hooks"]["PreToolUse"][0]["hooks"][0]["if"] = "Bash(git *)"
+    _codex_hooks(root, fn)
+
+
+def m_codex_blocking_hook_no_on_failure(root: Path) -> None:
+    def fn(cfg):
+        for group in cfg["hooks"]["PreToolUse"]:
+            for h in group["hooks"]:
+                h.pop("onFailure", None)
+    _codex_hooks(root, fn)
+
+
+def m_codex_on_failure_session_end(root: Path) -> None:
+    # codex-cli 0.173 以降は SessionEnd に onFailure: block を付けたフックを読み込まない(0.174.0 で実測)
+    def fn(cfg):
+        cfg["hooks"]["SessionEnd"][0]["hooks"][0]["onFailure"] = "block"
+    _codex_hooks(root, fn)
+
+
+def m_codex_on_failure_bad_value(root: Path) -> None:
+    def fn(cfg):
+        cfg["hooks"]["PreToolUse"][0]["hooks"][0]["onFailure"] = "deny"
     _codex_hooks(root, fn)
 
 
@@ -664,6 +693,7 @@ CASES = [
     ("synced フォルダの skill", m_synced_skill_folder, "同期した skill の置き場所"),
     ("computer-use という名前の skill", m_computer_use_skill, "computer use を有効にした Mac"),
     ("managed 専用の disableDirectMcpSkills", m_new_managed_only_key, "`disableDirectMcpSkills`"),
+    ("managed 専用の allowedAdminConsoleOrgUUIDs", m_admin_console_managed_key, "`allowedAdminConsoleOrgUUIDs`"),
     ("PreSkillShellCommand の safety-check.sh に onFailure が無い", m_skill_shell_if_ok_but_unknown_event, "PreSkillShellCommand のブロック系フック"),
     ("skill の name が 64 字超", m_skill_name_too_long, "文字を超える skill を読み込みません"),
     ("skill の name が Agent Skills 標準の形でない", m_skill_name_not_spec, "Agent Skills 標準の形ではありません"),
@@ -690,7 +720,10 @@ CASES = [
     ("Codex: ブロック系フックが未登録", m_codex_blocking_hook_unregistered, "PreToolUse に protect-files.sh が登録されていません"),
     ("Codex: フックがアダプタを通していない", m_codex_hook_bypasses_adapter, "アダプタ(lib/codex-adapter.sh)を通していません"),
     ("Codex: フックの参照先が存在しない", m_codex_hook_missing_script, "が参照する no-such-hook.sh が存在しません"),
-    ("Codex: Claude Code 専用のフックキー", m_codex_claude_only_hook_key, "`onFailure` は Claude Code 専用のキー"),
+    ("Codex: Claude Code 専用のフックキー", m_codex_claude_only_hook_key, "`if` は Claude Code 専用のキー"),
+    ("Codex: ブロック系フックに onFailure: block が無い", m_codex_blocking_hook_no_on_failure, "`onFailure: block` がありません"),
+    ("Codex: SessionEnd に onFailure: block", m_codex_on_failure_session_end, "onFailure: block は付けられません"),
+    ("Codex: onFailure に不正な値", m_codex_on_failure_bad_value, "onFailure `deny` は不正です"),
     ("Codex: アダプタが無い", m_codex_adapter_missing, "Codex 用アダプタがありません"),
     ("Codex: approval_policy = never", m_codex_approval_never, "確認なしで実行します"),
     ("Codex: 権限プロファイルと sandbox_mode の併用", m_codex_sandbox_mode_with_profile, "両方あります"),

@@ -104,12 +104,13 @@ USER_LOCAL_OR_MANAGED_KEYS = {
     "skipDangerousModePermissionPrompt", "syncClaudeAiPlugins", "syncClaudeAiSkills", "useAutoModeDuringPlan",
 }
 MANAGED_ONLY_KEYS = {
-    "allowAllClaudeAiMcps", "allowClaudeInChromeWithManagedMcp", "allowedChannelPlugins", "allowedProviders",
+    "allowAllClaudeAiMcps", "allowClaudeInChromeWithManagedMcp", "allowedAdminConsoleOrgUUIDs", "allowedChannelPlugins",
+    "allowedProviders", "attributionProjectPolicy",
     "allowManagedHooksOnly", "allowManagedMcpServersOnly", "allowManagedPermissionRulesOnly",
     "availableModelsMatch", "blockedMarketplaces", "browserExternalPageTools", "channelsEnabled", "claudeMd",
     "deniedModels", "disableBrowserExternalNavigation", "disableCommandPluginSources",
     "disableDesktopLocalSessions", "disableDirectMcpSkills", "disableMobileSimulatorTools", "disableRemotePreviewScripts",
-    "disableSideloadFlags", "enforceAnthropicSignIn", "forceRemoteSettingsRefresh", "gatewayInternalNetworks", "managedMcpServers",
+    "disableSideloadFlags", "disableWindowsBashCommandSplit", "enforceAnthropicSignIn", "forceRemoteSettingsRefresh", "gatewayInternalNetworks", "managedMcpServers",
     "managedSourcesBehavior", "modelPricing", "parentSettingsBehavior", "pluginSuggestionMarketplaces",
     "pluginTrustMessage", "policyHelper", "requiredMaximumVersion", "requiredMinimumVersion",
     "sandbox.bwrapPath", "sandbox.filesystem.allowManagedReadPathsOnly", "sandbox.network.allowManagedDomainsOnly",
@@ -138,7 +139,7 @@ LEGACY_THINK_RE = re.compile(r"(?i)\b(think hard(?:er)?|be thorough)\b")
 # ファイルパス権限は Edit(path) / Read(path) だけが参照される。
 # 下記ツールにパス指定を書いても一切参照されず、起動時に警告が出る。
 # ── Codex 側の仕様(developers.openai.com/codex の hooks / config-reference / rules。2026-11-14 / codex-cli 0.162。
-#    2026-11-19 に 0.170.0 のソースと実機で再確認: イベント 14 種・ハーネスが使う config キーに変更なし)──
+#    2026-11-19 に 0.170.0、2026-12-06 に 0.174.0 のソースと実機で再確認: イベント 14 種に変更なし。0.173.0 で onFailure が入った)──
 CODEX_HOOK_EVENTS = {
     "SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "PreToolUse", "PermissionRequest",
     "PostToolUse", "PreModelRequest", "PostModelRequest", "PreCompact", "PostCompact",
@@ -147,7 +148,11 @@ CODEX_HOOK_EVENTS = {
 CODEX_HOOK_TYPES = {"command", "mcp_tool"}      # prompt / agent は解釈されるが実行されない
 CODEX_NO_MATCHER_EVENTS = {"UserPromptSubmit", "Stop", "Interrupt", "PreModelRequest", "PostModelRequest"}
 CODEX_BLOCKING_SCRIPTS = {"safety-check.sh", "protect-files.sh"}
-CODEX_CLAUDE_ONLY_HOOK_KEYS = {"onFailure", "if", "continueOnBlock", "once"}
+CODEX_CLAUDE_ONLY_HOOK_KEYS = {"if", "continueOnBlock", "once"}
+# `onFailure`(command / mcp_tool フック)は codex-cli 0.173.0 で入った。0.172 以前は黙って無視する(0.162.1 で実測)。
+# `block` を付けられないイベント・async フックに付けると、0.173 以降はそのフックを警告付きで読み込まない
+# (codex-rs/hooks/src/engine/discovery.rs。0.174.0 の hooks/list で実測)
+CODEX_ON_FAILURE_UNSUPPORTED_EVENTS = {"SessionEnd", "PreModelRequest", "PostModelRequest"}
 CODEX_SESSION_END_MAX_TIMEOUT = 3               # SessionEnd / Interrupt は既定 1 秒・上限 3 秒
 # プロジェクトの .codex/config.toml に書いても無視されるキー(ユーザー設定にだけ効く)
 CODEX_PROJECT_IGNORED_KEYS = {
@@ -1225,6 +1230,12 @@ def check_codex_hooks(root: Path, rep: Report) -> set[str]:
                         rep.error(where, f"{event} のフック type `{htype}` は Codex では実行されません(command / mcp_tool のみ)")
                     for key in sorted(CODEX_CLAUDE_ONLY_HOOK_KEYS & set(hook)):
                         rep.warn(where, f"{event} のフックにある `{key}` は Claude Code 専用のキーです(Codex は解釈しません)")
+                    on_failure = hook.get("onFailure")
+                    if on_failure is not None and on_failure not in ON_FAILURE_VALUES:
+                        rep.error(where, f"{event} の onFailure `{on_failure}` は不正です(continue / block のみ)")
+                    elif on_failure == "block" and (event in CODEX_ON_FAILURE_UNSUPPORTED_EVENTS or hook.get("async")):
+                        rep.error(where, f"{event} の{' async' if hook.get('async') else ''}フックに onFailure: block は付けられません"
+                                         " — codex-cli 0.173 以降はこのフックを読み込まずに捨てます")
                     timeout = hook.get("timeout")
                     if event in ("SessionEnd", "Interrupt") and isinstance(timeout, (int, float)) and timeout > CODEX_SESSION_END_MAX_TIMEOUT:
                         rep.warn(where, f"{event} の timeout {timeout} 秒は上限({CODEX_SESSION_END_MAX_TIMEOUT} 秒)を超えています")
@@ -1242,7 +1253,10 @@ def check_codex_hooks(root: Path, rep: Report) -> set[str]:
                     if event == "PreToolUse" and script in CODEX_BLOCKING_SCRIPTS:
                         blocking_seen.add(script)
                         if not m.group(1):
-                            rep.warn(where, f"PreToolUse のブロック系フック({script})に `--fail-closed` がありません — フック本体が無いとき操作が素通りします(Codex には onFailure: block が無い)")
+                            rep.warn(where, f"PreToolUse のブロック系フック({script})に `--fail-closed` がありません — フック本体が無いとき操作が素通りします")
+                        if on_failure != "block":
+                            rep.warn(where, f"PreToolUse のブロック系フック({script})に `onFailure: block` がありません"
+                                            " — アダプタ自体が起動できない・タイムアウトしたとき操作が素通りします(codex-cli 0.173 以降で有効)")
         for script in sorted(CODEX_BLOCKING_SCRIPTS - blocking_seen):
             rep.error(where, f"PreToolUse に {script} が登録されていません — Layer 1 のブロック系フックは Codex 側にも必要です(constitution ⑤)")
     return referenced
