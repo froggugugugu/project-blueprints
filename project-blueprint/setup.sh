@@ -34,8 +34,8 @@ usage() {
     if [[ "$MIRROR_LANG" == "en" ]]; then
         cat <<'EOF'
 Usage:
-  bash setup.sh <target-directory> [--agent claude|codex|both] [--profile minimal|standard|full] [--links auto|symlink|copy]
-  bash setup.sh <target-directory> --upgrade [--dry-run] [--agent claude|codex|both]
+  bash setup.sh <target-directory> [--agent claude|codex|both] [--profile minimal|standard|full] [--links auto|symlink|copy] [--with always-on]
+  bash setup.sh <target-directory> --upgrade [--dry-run] [--agent claude|codex|both] [--with always-on]
   bash setup.sh <target-directory> --relink
 
 Description:
@@ -60,6 +60,11 @@ Profiles (--profile, defaults to full):
 
   Note: minimal also trims safeguard hooks (e.g. session-start) for a lighter footprint.
   This is a separate axis from the "minimal/recommended/full" guidance in project-config.md.
+
+Optional features (--with, none by default; works with every profile):
+  always-on  the /always-on skill: a runner that stays up and starts short agent runs on events
+             (requests, timers, requirement memos, PR comments / CI failures, PROGRESS.md).
+             Also installs /limit-resume, whose runner it shares. Add it later with --upgrade --with always-on.
 
 Links (--links, defaults to auto):
   Claude Code reads skills from .claude/skills/ and rules from .claude/rules/, so setup.sh links those
@@ -88,8 +93,8 @@ EOF
     else
         cat <<'EOF'
 使い方:
-  bash setup.sh <ターゲットディレクトリ> [--agent claude|codex|both] [--profile minimal|standard|full] [--links auto|symlink|copy]
-  bash setup.sh <ターゲットディレクトリ> --upgrade [--dry-run] [--agent claude|codex|both]
+  bash setup.sh <ターゲットディレクトリ> [--agent claude|codex|both] [--profile minimal|standard|full] [--links auto|symlink|copy] [--with always-on]
+  bash setup.sh <ターゲットディレクトリ> --upgrade [--dry-run] [--agent claude|codex|both] [--with always-on]
   bash setup.sh <ターゲットディレクトリ> --relink
 
 説明:
@@ -114,6 +119,11 @@ EOF
 
   ※ minimal はセーフガード系フック(session-start等)も間引く軽量構成です。
      project-config.md の「ミニマル/推奨/フル」(§記入量の目安)とは別の軸です。
+
+追加機能(--with、省略時は入れない。どのプロファイルでも使える):
+  always-on  /always-on skill: 常駐してイベント(依頼・タイマー・要件メモ・PR のコメントや CI 失敗・PROGRESS.md)
+             ごとに短いランを起こすランナー。ランナーを共有する /limit-resume も一緒に入る。
+             あとから足すときは --upgrade --with always-on。
 
 リンク(--links、省略時は auto):
   Claude Code は skill を .claude/skills/、ルールを .claude/rules/ から読むため、setup.sh が各項目を
@@ -146,6 +156,8 @@ EOF
 PROFILE="full"   # デフォルトは full(剪定なし)
 AGENT=""         # 空 = 未指定(導入は both、--upgrade は manifest の値)
 LINKS=""         # 空 = 未指定(導入は auto、--upgrade は manifest の値)
+WITH=""          # 追加機能(カンマ区切り)。指定したときだけ入る。--upgrade は manifest の値に足す
+OPTIONAL_FEATURES="always-on"   # 既定では入れない skill(名前 = .agents/skills/<name>)
 MODE="install"
 DRY_RUN=0
 TARGET_DIR=""
@@ -158,6 +170,8 @@ while [[ $# -gt 0 ]]; do
         --agent=*)   AGENT="${1#*=}"; shift ;;
         --links)     LINKS="${2:-}"; shift 2 ;;
         --links=*)   LINKS="${1#*=}"; shift ;;
+        --with)      WITH="${WITH:+$WITH,}${2:-}"; shift 2 ;;
+        --with=*)    WITH="${WITH:+$WITH,}${1#*=}"; shift ;;
         --upgrade)   MODE="upgrade"; shift ;;
         --relink)    MODE="relink"; shift ;;
         --dry-run)   DRY_RUN=1; shift ;;
@@ -188,6 +202,15 @@ case "$PROFILE" in
         usage
         ;;
 esac
+for feature in ${WITH//,/ }; do
+    case " $OPTIONAL_FEATURES " in
+        *" $feature "*) ;;
+        *)
+            error "$(t "不正な追加機能: $feature (指定できるのは: $OPTIONAL_FEATURES)" "Invalid feature: $feature (available: $OPTIONAL_FEATURES)")"
+            usage
+            ;;
+    esac
+done
 case "$AGENT" in
     ""|claude|codex|both) ;;
     *)
@@ -296,6 +319,11 @@ if [[ "$MODE" == "upgrade" || "$MODE" == "relink" ]]; then
         LINKS="$(manifest_field links)"
         case "$LINKS" in symlink|copy) ;; *) LINKS="auto" ;; esac
     fi
+    # 導入済みの追加機能は引き継ぎ、--with で指定したものを足す(外すことはしない)
+    for feature in $(manifest_field with | tr ',' ' '); do
+        case " $OPTIONAL_FEATURES " in *" $feature "*) ;; *) continue ;; esac
+        case ",$WITH," in *",$feature,"*) ;; *) WITH="${WITH:+$WITH,}$feature" ;; esac
+    done
 else
     [[ -z "$AGENT" ]] && AGENT="both"
     [[ -z "$LINKS" ]] && LINKS="auto"
@@ -314,6 +342,7 @@ fi
 
 has_claude() { [[ "$AGENT" == "claude" || "$AGENT" == "both" ]]; }
 has_codex()  { [[ "$AGENT" == "codex"  || "$AGENT" == "both" ]]; }
+has_with()   { case ",$WITH," in *",$1,"*) return 0 ;; esac; return 1; }
 
 # ── プロファイル別 keep リスト ──────────────────────────────
 # "*" は「剪定しない(全部残す)」を意味するセンチネル。
@@ -368,6 +397,10 @@ keep_path() {
             return 1 ;;
         .agents/skills/*)
             second="${rel#.agents/skills/}"; second="${second%%/*}"
+            # 追加機能の skill は、プロファイルによらず --with で指定したときだけ入れる
+            case " $OPTIONAL_FEATURES " in *" $second "*) has_with "$second"; return ;; esac
+            # always-on のランナーは limit-resume のランナーを読み込むので、minimal でも一緒に入れる
+            if [[ "$second" == "limit-resume" ]] && has_with always-on; then return 0; fi
             in_list "$second" "${KEEP_SKILLS[@]}" ;;
         .agents/hooks/lib/*)
             return 0 ;;   # アダプタは全プロファイルで必要
@@ -427,6 +460,7 @@ write_manifest() {   # <target-dir> <profile>
         echo "# profile: $2"
         echo "# agent: $AGENT"
         echo "# links: ${LINK_RESULT:-none}"
+        echo "# with: ${WITH:-none}"
         echo "# mirror: $MIRROR_LANG"
         echo "# installed: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
         template_files | while IFS= read -r rel; do
@@ -621,7 +655,7 @@ run_upgrade() {
     local mf="$TARGET_DIR/$MANIFEST_REL" rel tp th ch mh dst s found
     local added=0 updated=0 unchanged=0 conflicts=0 skipped=0 removed=0
     local -a seen=() conflict_lines=()
-    info "$(t "更新" "Upgrade"): ${INSTALLED_VERSION} → ${BLUEPRINT_VERSION}(${BLUEPRINT_COMMIT}, profile: ${PROFILE}, agent: ${AGENT})"
+    info "$(t "更新" "Upgrade"): ${INSTALLED_VERSION} → ${BLUEPRINT_VERSION}(${BLUEPRINT_COMMIT}, profile: ${PROFILE}, agent: ${AGENT}${WITH:+, with: ${WITH}})"
     if [[ $DRY_RUN -eq 1 ]]; then warn "$(t "--dry-run: ファイルは変更しません" "--dry-run: no files will be changed")"; fi
     collect_presync
     while IFS= read -r rel; do
@@ -871,7 +905,7 @@ info "$(t "導入版を記録: .agents/blueprint-manifest.txt(更新は bash set
 
 # ── 完了メッセージ ──────────────────────────────────────────
 echo ""
-info "$(t "セットアップ完了!" "Setup complete!") (agent: ${AGENT}, profile: ${PROFILE})"
+info "$(t "セットアップ完了!" "Setup complete!") (agent: ${AGENT}, profile: ${PROFILE}${WITH:+, with: ${WITH}})"
 echo ""
 echo "$(t "次のステップ:" "Next steps:")"
 echo "  1. $(t "project-config.md を記入(最低 §1〜§3, §6)" "Fill in project-config.md (at minimum §1-§3 and §6)")"

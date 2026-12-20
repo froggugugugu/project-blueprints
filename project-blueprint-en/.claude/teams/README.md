@@ -254,6 +254,7 @@ These skills are designed to be called standalone, outside team contexts:
 - **`/adr`**: Records architecture decisions. Called on-demand when a judgment call is made
 - **`/review-fix`**: Auto-fixes CodeRabbit / Copilot review comments on a given PR number
 - **`/limit-resume`**: Prepares the runner that works through a task queue unattended, waiting out usage limits (the runner starts outside the session)
+- **`/always-on`** (optional; `setup.sh --with always-on`): a team starts subtasks inside a session and stops when the session ends. The always-on runner keeps going outside any session and starts a new run per batch of events (a run may use teams and skills)
 
 ## Subagent Dispatch Guide
 

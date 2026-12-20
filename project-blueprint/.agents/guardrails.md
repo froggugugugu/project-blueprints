@@ -63,6 +63,7 @@ Codex のファイル編集は `apply_patch` として届き、パッチ本文�
 | 対応するイベントが無い | `config-guard.sh`(ConfigChange)/ `instructions-log.sh` / `post-failure-log.sh` / `post-compact-restore.sh` / `verify-gate.sh` の task・teammate / 通知(`notify-claude.sh`) | 設定の保護は権限プロファイルが担う。`~/.codex/` と `~/.claude/` はワークスペースの外なので、サンドボックス内からは書けない(0.179.0 の `codex sandbox` で実測)。通知は `~/.codex/config.toml` の `notify` |
 | team と saved workflow が無い | Claude Code の拡張 | 同じ skill を順に実行する |
 | `/limit-resume` の上限検知が未実測 | ランナーは `codex exec --json` の `turn.failed` / `error` イベントで上限を検知し `codex exec resume` で続けるが、Codex の使用上限メッセージの文言は実機で未確認。API 換算コストは出ない(トークン数のみ) | 解除時刻が読めないときは指数バックオフで待つ。課金の確認は `CODEX_API_KEY` / `OPENAI_API_KEY` と `codex login status` で行う |
+| `/always-on`(追加機能)の差 | 質問と再開・フォローアップ・メモリは、ランの最終出力の報告ブロックをランナーが読む方式で、両エージェントで同じに動く(公式の `defer` は `claude -p` 専用で、`AskUserQuestion` には permission host が要るため使わない)。Codex では `--permission-mode` が無く、権限は `.codex/config.toml` のまま。イベントの `trust`・ランごとの合言葉つきタグ・`[external]` の印はモデルへの手がかりで、強制境界ではない(受信箱はエージェントが書ける場所にある) | 境界は権限モード・deny / rules・フック。ランナーは危険フラグを渡さず `bypassPermissions` を拒否する。取り消せない操作はランに任せない |
 
 どちらのエージェントにも依存させたくない禁止事項(シークレット、`--no-verify`、`--force` 付きの push)は、git フックと CI にも置く。
 

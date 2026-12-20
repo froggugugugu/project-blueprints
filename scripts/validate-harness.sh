@@ -14,6 +14,7 @@
 #   bash scripts/validate-harness.sh --setup          # setup.sh の導入 / --upgrade の機能テスト
 #   bash scripts/validate-harness.sh --migrate        # migrate.sh(0.x → 1.0)の機能テスト(git の履歴と jq が必要)
 #   bash scripts/validate-harness.sh --limit-resume   # /limit-resume のランナーの機能テスト(偽の CLI を使う。モデルは呼ばない)
+#   bash scripts/validate-harness.sh --always-on      # /always-on のランナーの機能テスト(偽の CLI を使う。始める・止める・再開は実プロセス)
 #
 # 終了コード: 0 = 合格 / 1 = ERROR あり / 2 = 実行環境の不備
 # ==============================================================================
@@ -51,6 +52,9 @@ for arg in "$@"; do
     fi
     if [[ "$arg" == "--limit-resume" ]]; then
         exec "$PYTHON" "$SCRIPT_DIR/test_limit_resume.py"
+    fi
+    if [[ "$arg" == "--always-on" ]]; then
+        exec "$PYTHON" "$SCRIPT_DIR/test_always_on.py"
     fi
 done
 

@@ -52,6 +52,9 @@ jobs:
       - name: /limit-resume のランナーの機能テスト（偽の CLI で上限 → 待機 → 再開 → 完了を通す）
         run: bash scripts/validate-harness.sh --limit-resume
 
+      - name: /always-on のランナーの機能テスト（偽の CLI で受信箱 → ラン → 質問と再開、始める・止める・再開を通す）
+        run: bash scripts/validate-harness.sh --always-on
+
   validate-online:
     # npm レジストリに触るため PR ごとには回さない。
     # main への push と手動実行のときだけ、テンプレートが参照するパッケージの実在を確認する。

@@ -522,6 +522,7 @@ project-blueprint/
 │   │   ├── review-fix/SKILL.md              PRレビュー指摘自動修正
 │   │   ├── harness-refine/SKILL.md          ハーネス自己点検・補正
 │   │   └── limit-resume/                    使用上限を待って無人で回すランナー
+│   │   (always-on/                         追加機能: イベントで短いランを起こし続ける常時稼働ランナー。`--with always-on` で入る)
 │   │       ├── SKILL.md
 │   │       └── scripts/limit_resume.py
 │   │
@@ -626,10 +627,13 @@ project-blueprint/
 | Review Fix | `/review-fix <PR番号>` | 読み書き | — |
 | Harness Refine | `/harness-refine <対象ディレクトリ or 指示>` | 読み書き（`.claude/`骨格のみ） | — |
 | Limit Resume | `/limit-resume [setup \| status \| stop]` | 読み書き（キューのみ。ランナーはセッション外で起動） | — |
+| Always On(追加機能) | `/always-on [setup \| status \| stop]` | 読み書き（メモリの雛形のみ。ランナーはセッション外で起動） | — |
 
 スキルパイプライン: `/brainstorm` → `/prd` → `/architecture` → `/plan` → `/implementing-features` → `/code-review` + `/security-scan` + `/legal-check` + `/e2e-testing` + `/performance` + `/refactoring`
 
 補助スキル（パイプライン外・オンデマンド起動）: `/ui-ux-design`, `/hig-compliance`, `/design-system-audit`, `/adr`, `/review-fix`, `/harness-refine`, `/limit-resume`
+
+追加機能（既定では入らない）: `/always-on` — 常駐するランナーが、依頼・タイマー・要件メモ・PR のコメントや CI 失敗・PROGRESS.md をきっかけに短いランを起こし続ける。`bash setup.sh <dir> --with always-on`（導入済みなら `--upgrade --with always-on`）で入れ、`python3 .agents/skills/always-on/scripts/always_on.py` を引数なしで実行すると、始め方・止め方・再開の仕方が表示される
 
 ---
 

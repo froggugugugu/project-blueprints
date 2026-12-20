@@ -473,6 +473,7 @@ Sonnet 主 + Opus advisor、Sonnet 主 + Fable advisor が代表的な組み合�
 | `/adr` | Operational | 定型フォーマット記録 |
 | `/review-fix` | Complex | 指摘の意図を正しく汲む必要あり |
 | `/limit-resume` | Operational | キューの整形と起動準備(重い作業はランナーが回す各タスク側) |
+| `/always-on`(追加機能) | Operational | メモリの雛形と起動準備(重い作業はランナーが起こす各ラン側) |
 
 ### 13.3 チーム × モデル推奨マッピング
 
