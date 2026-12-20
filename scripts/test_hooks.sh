@@ -173,6 +173,14 @@ for MIRROR in project-blueprint project-blueprint-en; do
     printf '{"disableAllHooks": true}' > "$T/.claude/settings.local.json"
     run_hook "$H/config-guard.sh" "" "{\"session_id\":\"cg1\",\"source\":\"local_settings\",\"file_path\":\"$T/.claude/settings.local.json\"}" standard >/dev/null
     expect_rc "config-guard: disableAllHooks はブロック(standard でも)" 2 "$RC"
+    # v2.1.353 から user settings の disableAllHooks が project に勝つので、user_settings の変更も止める
+    mkdir -p "$T/home/.claude"
+    printf '{"disableAllHooks": true}' > "$T/home/.claude/settings.json"
+    run_hook "$H/config-guard.sh" "" "{\"session_id\":\"cg1\",\"source\":\"user_settings\",\"file_path\":\"$T/home/.claude/settings.json\"}" standard >/dev/null
+    expect_rc "config-guard: user settings の disableAllHooks もブロック" 2 "$RC"
+    printf '{"permissions":{"deny":[]},"theme":"dark"}' > "$T/home/.claude/settings.json"
+    run_hook "$H/config-guard.sh" "" "{\"session_id\":\"cg1\",\"source\":\"user_settings\",\"file_path\":\"$T/home/.claude/settings.json\"}" standard >/dev/null
+    expect_rc "config-guard: user settings のそれ以外の変更は通過" 0 "$RC"
     printf '{"permissions":{"deny":[]}}' > "$T/.claude/settings.local.json"
     run_hook "$H/config-guard.sh" "" "{\"session_id\":\"cg1\",\"source\":\"local_settings\",\"file_path\":\"$T/.claude/settings.local.json\"}" strict >/dev/null
     expect_rc "config-guard: local の permissions.deny(空配列)はブロック" 2 "$RC"

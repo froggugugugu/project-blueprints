@@ -53,14 +53,14 @@ Codex のファイル編集は `apply_patch` として届き、パッチ本文�
 
 | 点 | 内容 | 補い方 |
 | --- | --- | --- |
-| フックは信頼するまで動かない | プロジェクトを信頼し、`/hooks` でフックを確認して信頼するまで実行されない。フックを変えるたびに再度の信頼が要る | 信頼前に効くのは rules と権限プロファイル。導入直後に `/hooks` を開く |
+| フックは信頼するまで動かない | プロジェクトを信頼し、`/hooks` でフックを確認して信頼するまで実行されない。フックを変えるたびに再度の信頼が要る | プロジェクトを信頼する前は `.codex/config.toml` 自体が読まれず、権限プロファイルの読取禁止も効かない(codex-cli 0.179.0 の実測: `codex doctor` の denied-read rules が 0、`codex sandbox` で `.env` が読めた。書込は既定の読取専用サンドボックスが止める)。プロジェクトの信頼後・フックの信頼前に効くのは rules と権限プロファイル。導入直後にプロジェクトを信頼し、`/hooks` を開く |
 | フックは完全な強制境界ではない | 公式ドキュメントが「有用なガードレールとして扱え」と明記。ホスト側ツール(WebSearch など)はフックを通らない | 例外の無い禁止は rules・権限プロファイル・CI にも置く |
 | フェイルクローズは版に依存する | `onFailure: block`(command / mcp_tool フック)は codex-cli 0.173.0 で入った。0.172 以前はこのキーを黙って無視する(0.162.1 の `hooks/list` で実測)。0.173 以降でも SessionEnd・PreModelRequest・PostModelRequest と async フックには付けられず、付けるとそのフックが読み込まれない(0.174.0 で実測) | ブロック系 2 本に `onFailure: block` と `--fail-closed` の両方を付けている。0.173 以降はアダプタ自体を起動できない・タイムアウト・想定外の終了コード(0 と 2 以外)でも止まる。アダプタの `--fail-closed` は版によらず、フック本体が無いときと、フックが 0 / 2 以外で異常終了したとき(`apply_patch` をファイルごとに検査している途中も含む)に止める。0.172 以前はアダプタ自体を起動できないとき(git リポジトリではないプロジェクトを、ルート以外のディレクトリから起動した場合など)は素通りする |
 | サブエージェント単位の制限が無い | カスタムエージェントは親のサンドボックスと権限を継ぐ。エージェント単位のフックも無い | 読取専用と書込範囲を `.codex/agents/*.toml` の指示文の冒頭に書き下している(強制ではない) |
 | rules は先頭一致だけ | `git push origin main --force` や `<任意> --no-verify` のように、危険なフラグが引数の途中・末尾にある形は書けない | `safety-check.sh` が正規表現で止める |
 | 権限プロファイルは beta | 読み込まれる設定のどこかに `sandbox_mode` があると(`~/.codex/config.toml` や `--sandbox` を含む)旧来の設定が使われ、シークレットの読取禁止が効かなくなる | 個人設定に `sandbox_mode` を書かない。`codex doctor` の `denied-read rules` が 0 でないことを確認する |
 | `:workspace` の継承による保護は版に依存する | 公式ドキュメントは「継げば `.git` `.agents` `.codex` が読取専用のまま」と書く。codex-cli 0.162.1 の実測では継承だけでは書込めた。0.170.0 の実測ではドキュメントどおり継承だけで読取専用になった | 対応する最小の版(0.162)でも保護されるよう、権限プロファイルで明示している(validator が欠落を ERROR にする)。`.claude/settings*.json` は組み込みの保護に含まれないので、版によらず明示が要る |
-| 対応するイベントが無い | `config-guard.sh`(ConfigChange)/ `instructions-log.sh` / `post-failure-log.sh` / `post-compact-restore.sh` / `verify-gate.sh` の task・teammate / 通知(`notify-claude.sh`) | 設定の保護は権限プロファイルが担う。通知は `~/.codex/config.toml` の `notify` |
+| 対応するイベントが無い | `config-guard.sh`(ConfigChange)/ `instructions-log.sh` / `post-failure-log.sh` / `post-compact-restore.sh` / `verify-gate.sh` の task・teammate / 通知(`notify-claude.sh`) | 設定の保護は権限プロファイルが担う。`~/.codex/` と `~/.claude/` はワークスペースの外なので、サンドボックス内からは書けない(0.179.0 の `codex sandbox` で実測)。通知は `~/.codex/config.toml` の `notify` |
 | team と saved workflow が無い | Claude Code の拡張 | 同じ skill を順に実行する |
 
 どちらのエージェントにも依存させたくない禁止事項(シークレット、`--no-verify`、`--force` 付きの push)は、git フックと CI にも置く。
@@ -87,7 +87,7 @@ Codex のファイル編集は `apply_patch` として届き、パッチ本文�
 | `verify-gate.sh teammate` | **TeammateIdle** | — | 警告/差し止め | agent teams の teammate が手待ちに入る直前に同条件を判定(strict=exit 2 で作業継続を求める) |
 | `permission-denied-log.sh` | **PermissionDenied** | `*` | 観測 | auto mode の分類器による拒否を記録(`testreport/denials/`) |
 | `permission-denied-log.sh request` | **PermissionRequest** | `*` | 観測 | 権限ダイアログが出た / 無人実行(dontAsk・background subagent)で自動拒否された呼び出しを `kind=request` で記録。allow ルール追加の材料 |
-| `config-guard.sh` | **ConfigChange** | `*` | 記録 + ブロック | 設定変更を記録し、`disableAllHooks` / local の deny 定義 / Layer 1 ブロック系フックの削除はセッションへの適用を止める(`testreport/config-changes/`) |
+| `config-guard.sh` | **ConfigChange** | `*` | 記録 + ブロック | 設定変更を記録し、`disableAllHooks`(v2.1.353 から user settings の値が project に勝つので user settings も対象)/ local の deny 定義 / Layer 1 ブロック系フックの削除はセッションへの適用を止める(`testreport/config-changes/`) |
 | `scope-guard.sh <scope>` | PreToolUse(**agent frontmatter**) | Edit\|Write\|NotebookEdit | ブロック | 書込可能な subagent の範囲外書込を阻止(doc-synchronizer=docs / doc-writer=output / test-writer=tests) |
 | `post-failure-log.sh` | **PostToolUseFailure** | `*` | 観測 | ツール失敗時の構造化エラーログ(`testreport/failures/`) |
 | `post-failure-log.sh` | **StopFailure** | `*` | 観測 | API エラー(rate_limit / overloaded / billing_error 等)でターンが終了した事実を `tool=api:<error>` で記録 |
@@ -237,8 +237,8 @@ OpenTelemetry(`CLAUDE_CODE_ENABLE_TELEMETRY` + OTLP エクスポータ)/ `requir
 - **OpenTelemetry でのガードレール集計**: `claude_code.safety_event`(v2.1.307)は v2.1.312 で送信されなくなった(docs には記述が残る)。
   フリート横断の発火率は `claude_code.tool_decision`(`decision: reject`、`source: config | hook | user`、auto mode の判定は `classifier_verdict`)で取り、
   どの規則が止めたかは本テンプレートの `testreport/denials/` / `config-changes/` / `failures/` の JSONL で補う
-- **agent memory はコードレビュー対象**: `memory: project` の学習は `.claude/agent-memory/<name>/` にコミットされ、次回以降の subagent が指示として読む。
-  PR でこの配下が変わったら「指示の変更」として読む(メモリ経由のプロンプトインジェクション対策)
+- **agent memory はコードレビュー対象**: `memory: project` の学習は `.claude/agent-memory/<name>/` にコミットされ、次回以降の subagent の文脈に入る。
+  v2.1.348 から `MEMORY.md` は「厳守すべき指示」としては渡されなくなったが、内容は判断に効く。守らせたい規則は memory ではなく `CLAUDE.md` / `AGENTS.md` に書く。PR でこの配下が変わったら「指示の変更」として読む(メモリ経由のプロンプトインジェクション対策)
 
 ### Hook profile 切替
 

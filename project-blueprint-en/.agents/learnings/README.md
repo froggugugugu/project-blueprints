@@ -114,6 +114,7 @@ In CI, set `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` so runs stay reproducible (the bu
 > **Caution**: auto memory accumulates across sessions, but each note is a
 > **point-in-time snapshot**. If a note names a file, function, or flag, verify it still
 > exists before acting on it.
+> From v2.1.348 `MEMORY.md` is not treated as instructions to follow exactly. Put rules that must always hold in `CLAUDE.md` / `AGENTS.md`.
 
 ## Auto-reference
 

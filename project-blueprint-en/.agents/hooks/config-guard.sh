@@ -7,7 +7,9 @@
 #      settings, skills) to testreport/config-changes/<session>.jsonl (observability)
 #   2. When a project / local settings change would weaken the 3-layer defence
 #      (constitution ⑤), exit 2 so the change is NOT applied to the running session:
-#        - disableAllHooks: true (turns every hook off at once)
+#        - disableAllHooks: true (turns every hook off at once). From v2.1.353 the user
+#          settings value wins over the project's .claude/settings.json, so a mid-session
+#          change to ~/.claude/settings.json is refused too
 #        - permissions.deny defined in settings.local.json (overrides the shared deny
 #          list; an empty array counts too)
 #        - a Layer 1 blocking hook (safety-check.sh / protect-files.sh) disappears
@@ -46,9 +48,9 @@ SID="$(printf '%s' "$INPUT" | jq -r '.session_id // "unknown"' 2>/dev/null || ec
 SID="$(printf '%s' "$SID" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-8)"
 [[ -z "$SID" ]] && SID="unknown"
 
-# ── Weakening checks (project / local settings only; an unreadable file passes) ──
+# ── Weakening checks (project / local settings; user settings too for disableAllHooks; an unreadable file passes) ──
 VIOLATIONS=()
-if [[ ( "$SOURCE" == "project_settings" || "$SOURCE" == "local_settings" ) && -n "$FILE" && -f "$FILE" ]]; then
+if [[ ( "$SOURCE" == "project_settings" || "$SOURCE" == "local_settings" || "$SOURCE" == "user_settings" ) && -n "$FILE" && -f "$FILE" ]]; then
     if jq -e . "$FILE" >/dev/null 2>&1; then
         if jq -e '.disableAllHooks == true' "$FILE" >/dev/null 2>&1; then
             VIOLATIONS+=("disableAllHooks: true (turns every hook off — constitution ⑤)")
