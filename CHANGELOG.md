@@ -8,6 +8,21 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed (週次見直し: Claude Code 2.1.347〜2.1.353 / codex-cli 0.178.0〜0.179.0, 2026-12-20)
+
+- **`config-guard.sh`: user settings の `disableAllHooks: true` もセッションへの適用を止める**(JP/EN)。v2.1.353 から
+  `disableAllHooks` は user settings の値が project の `.claude/settings.json` に勝つようになり、セッション中に `~/.claude/settings.json`
+  を書き換えると Layer 1 のフックが全部止まりうる。これまでは project / local settings だけを見ていた。`--hooks` に 2 件追加(260 → 264)。
+  Codex 側は `~/.codex/` がワークスペースの外でサンドボックスから書けないことを 0.179.0 で実測し、`guardrails.md` に記した。
+- **validator: settings-reference の索引(v2.1.353 時点で 264 キー)に合わせた**。managed 専用に `allowMobileSimulatorToolsOutsideSandbox` /
+  `allowNestedModelAccessUnderForceLogin` / `inferenceIdpOidc`、global config に `showNotificationPreviews` を追加。
+  `feedbackDrafts` は 2026-12-07 に削除されたので user / managed 専用キーから削除済みキーへ移し、deprecated の `disableArtifact` /
+  `includeCoAuthoredBy` / `advisorModel` を置き換え先つきで WARN にした。`--test` 92 → 96。
+- **`guardrails.md`: Codex はプロジェクトを信頼する前に `.codex/config.toml` 自体を読まない**ことを実測(0.179.0。`codex doctor` の
+  denied-read rules が 0、`codex sandbox` で `.env` が読めた)し、「信頼前に効くのは rules と権限プロファイル」という記述を直した。
+- **agent memory / auto memory の記述**: v2.1.348 から `MEMORY.md` は厳守すべき指示として渡されないため、`guardrails.md` と
+  `learnings/README.md` の「指示として読む」を直し、守らせる規則は `CLAUDE.md` / `AGENTS.md` に書くと明記した。
+
 ### Changed (週次見直し: Claude Code 2.1.330〜2.1.332 / codex-cli 0.172.0, 2026-11-27)
 
 - **validator: `PreSkillShellCommand` を正規のフックイベントに追加**(v2.1.332)。skill の埋め込みシェルコマンド(`` !`cmd` ``)の直前に発火し、

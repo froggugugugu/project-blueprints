@@ -92,7 +92,7 @@ PERMISSION_KEYS = {
 USER_OR_MANAGED_KEYS = {
     "askUserQuestionTimeout", "appendPlugins", "autoContinueAtUsageLimit", "autoMode.classifyAllShell",
     "axScreenReader", "bashEditDiffEnabled", "desktopSessionCleanupPeriodDays", "dialogExpiry",
-    "feedbackDrafts", "footerLinksRegexes", "forceLoginGatewayUrl", "modelPicker",
+    "footerLinksRegexes", "forceLoginGatewayUrl", "modelPicker",
     "permissions.denyInsteadOfPrompting", "prependPlugins", "processWrapper",
     "sandbox.allowAppleEvents", "sandbox.allowNestedUserNamespaces", "sandbox.credentials.allowPlaintextInject",
     "sandbox.credentials.awsPairs", "sandbox.credentials.sigv4", "sandbox.filesystem.disabled",
@@ -122,13 +122,25 @@ GLOBAL_CONFIG_KEYS = {
     "copyOnSelect", "defaultToAgentsView", "diffTool", "externalEditorContext", "leftArrowOpensAgents",
     "permissionExplainerEnabled", "prStatusFooterEnabled", "teammateDefaultModel",
 }
-# 削除済み・無視されるようになったキー(書いても効かない)
+# settings-reference の索引に 2026-12-20(v2.1.353)時点で増えていたキー。索引の Scope 列の表記は
+# 「Managed only」から「Managed」に変わった(機械的な突き合わせで拾うときの注意)
+MANAGED_ONLY_KEYS |= {
+    "allowMobileSimulatorToolsOutsideSandbox", "allowNestedModelAccessUnderForceLogin",
+    "inferenceIdpOidc",  # v2.1.347
+}
+GLOBAL_CONFIG_KEYS |= {"showNotificationPreviews"}
+# 削除済み・無視されるようになったキー(書いても効かない)と、置き換え先がある deprecated のキー
 REMOVED_SETTINGS = {
     "subagentStatusLine": "v2.1.323 で削除されました(subagent の行は常に既定の表示)",
     "pluginDigests": "v2.1.325 で deprecated になり無視されます",
     # settings-reference の索引で「効果なし / 削除済み」とされているキー(2026-11-19 時点, v2.1.328)
     "keybindingFlavor": "v2.1.261 で deprecated になり効果がありません(単語編集のキーは常に readline の流儀)",
     "taskOutputMaxChars": "v2.1.277 で TaskOutput ツールとともに削除されました",
+    # 2026-12-20(v2.1.353)の索引で削除 / deprecated とされたキー
+    "feedbackDrafts": "2026-12-07 に Claude が下書きするフィードバック機能とともに削除されました",
+    "disableArtifact": "deprecated です — `enableArtifact: false` を使ってください",
+    "includeCoAuthoredBy": "deprecated です — `attribution` を使ってください",
+    "advisorModel": "deprecated です(advisor ツールは 2027-01 に停止)",
 }
 # 旧世代モデル向けの書き方(公式 best-practices「What you can stop doing」)。コードスパン・コードブロックの中は数えない
 # (`CRITICAL` は脆弱性・ライセンスの重大度ラベルとして正当に使うので対象外)

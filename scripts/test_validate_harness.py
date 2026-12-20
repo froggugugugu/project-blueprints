@@ -352,6 +352,15 @@ def m_new_managed_only_key(root: Path) -> None:
     p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
 
 
+def m_set_key(key: str, value, file: str = ".claude/settings.json"):
+    def mutate(root: Path) -> None:
+        p = root / file
+        cfg = json.loads(p.read_text())
+        cfg[key] = value
+        p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2))
+    return mutate
+
+
 def m_skill_shell_if_ok_but_unknown_event(root: Path) -> None:
     # PreSkillShellCommand は正規のイベント(v2.1.332)で `if` も効く。ここでは onFailure の欠落だけを検出させる
     p = root / ".claude/settings.json"
@@ -680,6 +689,10 @@ CASES = [
     ("削除済みの settings キー", m_removed_setting, "v2.1.323 で削除"),
     ("削除済みの taskOutputMaxChars", m_removed_setting_task_output, "v2.1.277 で TaskOutput"),
     ("効果の無い keybindingFlavor", m_noeffect_setting_keybinding, "v2.1.261 で deprecated"),
+    ("削除済みの feedbackDrafts(v2.1.353 の索引)", m_set_key("feedbackDrafts", True), "2026-12-07 に"),
+    ("deprecated の includeCoAuthoredBy", m_set_key("includeCoAuthoredBy", False), "`attribution` を使って"),
+    ("managed 専用の inferenceIdpOidc", m_set_key("inferenceIdpOidc", {}), "`inferenceIdpOidc` は managed settings でしか"),
+    ("global config の showNotificationPreviews", m_set_key("showNotificationPreviews", False), "`showNotificationPreviews` は ~/.claude.json"),
     ("Bash allow ルールの変数の値に *", m_bash_allow_var_wildcard, "変数の値に `*`"),
     ("指示ファイルに IMPORTANT", m_legacy_emphasis, "`IMPORTANT` は現行モデル"),
     ("agent に think harder", m_legacy_think, "推論量を上げません"),
