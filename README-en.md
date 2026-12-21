@@ -94,6 +94,7 @@ You do not have to use all of them. One skill on its own is a valid way to start
 | 6 | `/code-review` `/security-scan` `/legal-check` `/e2e-testing` `/performance` `/refactoring` | Verification in a fresh context | 🚏 Verification |
 
 Auxiliary skills: `/ui-ux-design`, `/hig-compliance`, `/design-system-audit`, `/adr`, `/review-fix`, `/harness-refine`, `/limit-resume`.
+Optional feature (not installed by default; `setup.sh --with always-on`): `/always-on` — an always-on runner that keeps starting short runs on events (requests, timers, requirement memos, PR comments / CI failures, PROGRESS.md).
 The last one is a meta-skill that diagnoses and strengthens the harness itself.
 
 ---

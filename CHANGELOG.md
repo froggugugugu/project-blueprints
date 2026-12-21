@@ -10,6 +10,21 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **`/always-on` skill(追加機能・JP/EN)**: イベントを受けて短いランを起こし続ける常時稼働ランナーを足した。既定では入らず、`setup.sh <dir> --with always-on`
+  (導入済みなら `--upgrade --with always-on`)で入る。manifest に `with:` として記録し、`--upgrade` で保持する。ランナーが `limit_resume.py` を読み込むため、
+  `minimal` でも `/limit-resume` を一緒に入れる。構成は Anthropic の「Building always-on agents」の 5 部品(イベント受信箱・タイマー・メモリ・権限・アウトボックス)に対応する。
+  イベント源は `send`・タイマー(定期実行とランが予約する確認)・`input/requirements/` の新規ファイル・自分の PR のコメントと CI 失敗(`gh`)・`PROGRESS.md`。
+  質問と再開・フォローアップ・メモリの書込は、ランの最終出力の報告ブロックをランナーが読む方式にした(フックの `defer` は `claude -p` 専用で、`AskUserQuestion` に
+  permission host が要るため使わない)。これで Claude Code(`--resume`)と Codex(`codex exec resume`)が同じに動き、フックと settings の変更が要らない。
+  操作は `init` → `start`(裏で常駐)→ `send` / `timer add` / `status` / `outbox` / `answer` / `logs` → `stop`(`--now` は実行中のランも止める)→ `resume`。
+  `stop` のあとは `start` と手前の `run` が起動を断るので、自動で再起動する仕組みの下でも止めたままにできる。引数なしと `--help`、`SKILL.md`、README に、そのまま貼り付けられる完全なコマンドと短い名前の付け方(`alias ao=...`)を載せ、`status` は次の一手を表示する(`SKILL.md` の貼り付け用コマンドが実際のパーサで通ることをテストで確かめる)。
+  安全面: 危険フラグを渡さず `bypassPermissions` を拒否、外部アカウントのコメント本文は取り込まない(`--github-trust` で指定したものだけ)、プロンプトに指示として入るのは
+  `instructions.md` だけで、メモとイベントの本文はランごとの合言葉つきタグで囲んだデータとして渡す、外部イベントを含むランが残したメモ(`[external]`)と確認は外部由来のまま引き継ぐ、
+  質問に利用者が答えて続いたランもその由来を引き継ぐ(質問の記録に由来が無ければ外部扱い)、確認の連鎖は深さ 3 で打ち切る、`stop --now` は記録された pid がランナー本人であることをコマンドラインで確かめてからシグナルを送る、メモリの書込先は `index.md` と `notes/` `progress/` 直下の `.md` だけ(`instructions.md` はランから書けない)、ラン数・通知数・タイマー数に歯止め。
+  `trust` の印は強制境界ではなく、境界は権限モード・deny・フックであることを `guardrails.md` に記載。実際の `claude -p` / `codex exec` での通しのランは未実施(テストは偽の CLI)。
+- **`scripts/test_always_on.py` / `validate-harness.sh --always-on`**: 偽の `claude` / `codex` / `gh` で 51 件(受信箱、歯止め、タイマー、メモリ、質問と再開、送信箱、
+  イベント源、始める・止める・再開の通し、ヘルプと `status` の次の一手、日英のランナーが同一であること)。始める・止めるは実際にプロセスを起動して確かめる。CI にステップを追加。
+  `--setup` に `--with always-on` の 19 ケース×2 ミラーを追加(276 → 314)。
 - **`/limit-resume` skill(JP/EN)**: サブスクの使用上限(5 時間・週次)に当たったら解除時刻まで待ち、タスクキューの続きを無人で回すランナーを足した。
   ランナー本体は `.agents/skills/limit-resume/scripts/limit_resume.py`(標準ライブラリのみ。日英で同一ファイル)。上限メッセージから解除時刻を読み取り
   (エポック秒・`resets 3pm (TZ)`・`resets Mon 10am`・`resets Nov 28, 10am`・`try again in 2 hours` など)、読めなければ 15 分から倍々で待つ。

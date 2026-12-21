@@ -478,6 +478,7 @@ the cache, so pick it at session start.
 | `/adr` | Operational | Templated record keeping |
 | `/review-fix` | Complex | Must correctly understand review intent |
 | `/limit-resume` | Operational | Queue formatting and launch prep (the heavy work happens in each task the runner drives) |
+| `/always-on` (optional) | Operational | Memory skeleton and launch prep (the heavy work happens in each run the runner starts) |
 
 ### 13.3 Team × model recommendations
 

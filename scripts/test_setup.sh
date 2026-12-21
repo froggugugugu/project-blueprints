@@ -51,7 +51,8 @@ for MIRROR in project-blueprint project-blueprint-en; do
     expect_eq "install(full): manifest に settings.local.json を含めない" "" "$(manifest_hash "$T/full" .claude/settings.local.json)"
     expect_eq "install(full): manifest に docs/ を含めない" "" "$(awk '$1 !~ /^#/ && $2 ~ /^docs\// {print; exit}' "$T/full/.agents/blueprint-manifest.txt")"
     N_SKILLS="$(find "$T/full/.agents/skills" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
-    expect_eq "install(full): skill 数がテンプレートと一致" "$(find "$SRC/.agents/skills" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')" "$N_SKILLS"
+    # 追加機能(--with で入れる skill。いまは always-on の 1 本)は既定の導入に含まれない
+    expect_eq "install(full): skill 数がテンプレート(追加機能を除く)と一致" "$(( $(find "$SRC/.agents/skills" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ') - 1 ))" "$N_SKILLS"
     [[ -x "$T/full/.agents/scripts/harness-stats.sh" ]] && ok "install(full): scripts/*.sh に実行権限" || ng "install(full): scripts/*.sh に実行権限" "executable" "not executable"
 
     # ── 導入(minimal)─────────────────────────────────────────────
@@ -283,6 +284,37 @@ for MIRROR in project-blueprint project-blueprint-en; do
     bash "$T/tmpl/setup.sh" "$T/full" --upgrade >/dev/null 2>&1
     expect_eq "upgrade: 以前の .blueprint-new は .old に退避する" "half merged" "$(cat "$T/full/CLAUDE.md.blueprint-new.old" 2>/dev/null)"
     expect_eq "upgrade: .blueprint-new は新テンプレートに置き換える" "$(sha "$T/tmpl/.claude/CLAUDE.md")" "$(sha "$T/full/CLAUDE.md.blueprint-new")"
+
+    # 追加機能(--with always-on): 既定では入らず、指定したときだけ入り、--upgrade で保持・後付けできる
+    n_skills() { find "$1/.agents/skills" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' '; }
+    expect_missing "install(full): always-on は既定では入らない" "$T/full/.agents/skills/always-on"
+    expect_eq "install(full): manifest の with は none" "none" "$(manifest_field "$T/full" with)"
+    bash "$SRC/setup.sh" "$T/ao" --with always-on >/dev/null 2>&1
+    expect_eq "install(--with always-on): exit 0" 0 "$?"
+    expect_exists "install(--with always-on): ランナーが入る" "$T/ao/.agents/skills/always-on/scripts/always_on.py"
+    expect_exists "install(--with always-on): Claude Code から見える" "$T/ao/.claude/skills/always-on/SKILL.md"
+    expect_eq "install(--with always-on): manifest に記録" "always-on" "$(manifest_field "$T/ao" with)"
+    OUT="$(cd "$T/ao" && python3 -B .agents/skills/always-on/scripts/always_on.py init 2>&1 && python3 -B .agents/skills/always-on/scripts/always_on.py status 2>&1)"
+    expect_contains "install(--with always-on): 導入先でランナーが動く(limit-resume を読み込める)" "always_on.py start" "$OUT"
+    bash "$SRC/setup.sh" "$T/aomin" --profile minimal --with=always-on >/dev/null 2>&1
+    expect_eq "install(minimal + always-on): skill は 5 本 + always-on + limit-resume" 7 "$(n_skills "$T/aomin")"
+    expect_exists "install(minimal + always-on): 依存する limit-resume のランナーも入る" "$T/aomin/.agents/skills/limit-resume/scripts/limit_resume.py"
+    bash "$SRC/setup.sh" "$T/aocodex" --agent codex --with always-on >/dev/null 2>&1
+    expect_exists "install(codex + always-on): 共有核に入る" "$T/aocodex/.agents/skills/always-on/agents/openai.yaml"
+    bash "$SRC/setup.sh" "$T/ao" --upgrade >/dev/null 2>&1
+    expect_exists "upgrade: 導入済みの always-on を保持する" "$T/ao/.agents/skills/always-on/SKILL.md"
+    expect_eq "upgrade: manifest の with を保持する" "always-on" "$(manifest_field "$T/ao" with)"
+    bash "$SRC/setup.sh" "$T/later" >/dev/null 2>&1
+    OUT="$(bash "$SRC/setup.sh" "$T/later" --upgrade --dry-run --with always-on 2>&1)"
+    expect_contains "upgrade(--dry-run --with): 追加対象を列挙" "add      .agents/skills/always-on/SKILL.md" "$OUT"
+    expect_missing "upgrade(--dry-run --with): ファイルを足さない" "$T/later/.agents/skills/always-on"
+    bash "$SRC/setup.sh" "$T/later" --upgrade --with always-on >/dev/null 2>&1
+    expect_exists "upgrade(--with): あとから足せる" "$T/later/.agents/skills/always-on/scripts/always_on.py"
+    expect_exists "upgrade(--with): リンクも張られる" "$T/later/.claude/skills/always-on/SKILL.md"
+    expect_eq "upgrade(--with): manifest に記録" "always-on" "$(manifest_field "$T/later" with)"
+    bash "$SRC/setup.sh" "$T/badwith" --with nope >/dev/null 2>&1
+    expect_eq "install(不正な --with): exit 1" 1 "$?"
+    expect_missing "install(不正な --with): 何も配置しない" "$T/badwith/.agents"
 
     bash "$SRC/setup.sh" "$T/bad" --agent gemini >/dev/null 2>&1
     expect_eq "install(不正な --agent): exit 1" 1 "$?"

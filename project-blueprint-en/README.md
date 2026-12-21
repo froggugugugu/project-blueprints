@@ -524,6 +524,7 @@ project-blueprint-en/
 |   |   +-- review-fix/SKILL.md              PR review auto-fix
 |   |   +-- harness-refine/SKILL.md          Harness self-audit & refinement
 |   |   +-- limit-resume/                    Unattended runner that waits out usage limits
+|   |   (always-on/                         Optional: always-on runner that keeps starting short runs on events; installed with `--with always-on`)
 |   |   |   +-- SKILL.md
 |   |   |   +-- scripts/limit_resume.py
 |   |
@@ -628,10 +629,23 @@ Read-only skills use `context: fork` (executed on a copy of the conversation con
 | Review Fix | `/review-fix <PR-number>` | Read/Write | -- |
 | Harness Refine | `/harness-refine <target-dir or instruction>` | Read/Write (`.claude/` scaffolding only) | -- |
 | Limit Resume | `/limit-resume [setup \| status \| stop]` | Read/Write (queue only; the runner is started outside the session) | -- |
+| Always On (optional) | `/always-on [setup \| status \| stop]` | Read/Write (memory skeleton only; the runner is started outside the session) | -- |
 
 Skill pipeline: `/brainstorm` -> `/prd` -> `/architecture` -> `/plan` -> `/implementing-features` -> `/code-review` + `/security-scan` + `/legal-check` + `/e2e-testing` + `/performance` + `/refactoring`
 
 Auxiliary skills (outside the pipeline, invoked on demand): `/ui-ux-design`, `/hig-compliance`, `/design-system-audit`, `/adr`, `/review-fix`, `/harness-refine`, `/limit-resume`
+
+Optional feature (not installed by default): `/always-on` — a runner that stays up and keeps starting short runs on requests, timers, requirement memos, PR comments / CI failures and PROGRESS.md. Install it with `bash setup.sh <dir> --with always-on` (`--upgrade --with always-on` on an existing install); running `python3 .agents/skills/always-on/scripts/always_on.py` with no arguments prints a list of commands you can paste
+
+```bash
+python3 .agents/skills/always-on/scripts/always_on.py init                      # once (then write what you delegate in instructions.md)
+python3 .agents/skills/always-on/scripts/always_on.py start                     # start
+python3 .agents/skills/always-on/scripts/always_on.py send "your request here"  # ask for something
+python3 .agents/skills/always-on/scripts/always_on.py status                    # where things stand and what to do next
+python3 .agents/skills/always-on/scripts/always_on.py stop                      # stop
+python3 .agents/skills/always-on/scripts/always_on.py resume                    # pick up where it stopped
+alias ao='python3 .agents/skills/always-on/scripts/always_on.py'                # a short name (then: ao start / ao send "..." / ao stop)
+```
 
 ---
 

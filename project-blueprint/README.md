@@ -522,6 +522,7 @@ project-blueprint/
 │   │   ├── review-fix/SKILL.md              PRレビュー指摘自動修正
 │   │   ├── harness-refine/SKILL.md          ハーネス自己点検・補正
 │   │   └── limit-resume/                    使用上限を待って無人で回すランナー
+│   │   (always-on/                         追加機能: イベントで短いランを起こし続ける常時稼働ランナー。`--with always-on` で入る)
 │   │       ├── SKILL.md
 │   │       └── scripts/limit_resume.py
 │   │
@@ -626,10 +627,23 @@ project-blueprint/
 | Review Fix | `/review-fix <PR番号>` | 読み書き | — |
 | Harness Refine | `/harness-refine <対象ディレクトリ or 指示>` | 読み書き（`.claude/`骨格のみ） | — |
 | Limit Resume | `/limit-resume [setup \| status \| stop]` | 読み書き（キューのみ。ランナーはセッション外で起動） | — |
+| Always On(追加機能) | `/always-on [setup \| status \| stop]` | 読み書き（メモリの雛形のみ。ランナーはセッション外で起動） | — |
 
 スキルパイプライン: `/brainstorm` → `/prd` → `/architecture` → `/plan` → `/implementing-features` → `/code-review` + `/security-scan` + `/legal-check` + `/e2e-testing` + `/performance` + `/refactoring`
 
 補助スキル（パイプライン外・オンデマンド起動）: `/ui-ux-design`, `/hig-compliance`, `/design-system-audit`, `/adr`, `/review-fix`, `/harness-refine`, `/limit-resume`
+
+追加機能（既定では入らない）: `/always-on` — 常駐するランナーが、依頼・タイマー・要件メモ・PR のコメントや CI 失敗・PROGRESS.md をきっかけに短いランを起こし続ける。`bash setup.sh <dir> --with always-on`（導入済みなら `--upgrade --with always-on`）で入れ、`python3 .agents/skills/always-on/scripts/always_on.py` を引数なしで実行すると、貼り付けて使えるコマンドの一覧が表示される
+
+```bash
+python3 .agents/skills/always-on/scripts/always_on.py init                      # はじめに 1 回(instructions.md に任せる範囲を書く)
+python3 .agents/skills/always-on/scripts/always_on.py start                     # 始める
+python3 .agents/skills/always-on/scripts/always_on.py send "ここに依頼を書く"   # 依頼する
+python3 .agents/skills/always-on/scripts/always_on.py status                    # 状況と次の一手
+python3 .agents/skills/always-on/scripts/always_on.py stop                      # 止める
+python3 .agents/skills/always-on/scripts/always_on.py resume                    # 続きから再開する
+alias ao='python3 .agents/skills/always-on/scripts/always_on.py'                # 短い名前で呼ぶ(以後 ao start / ao send "..." / ao stop)
+```
 
 ---
 
