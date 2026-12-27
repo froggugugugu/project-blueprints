@@ -405,8 +405,8 @@ output/reports/                <- Human-readable summaries (Git-managed)
 | Tier | Alias | Pinned ID | Use | Cost level |
 | ---- | ----- | --------- | --- | ---------- |
 | **Frontier** | `fable` | `claude-fable-5-2` | Multi-hour to multi-day autonomous runs, root-cause investigations, hard design decisions (never the default; select it explicitly) | Highest |
-| **Critical** | `opus` | `claude-opus-5-5` | Architecture decisions, security audits, complex refactors | High |
-| **Complex** | `sonnet` | `claude-sonnet-5-5` | Design, implementation, code review, E2E authoring | Medium (recommended) |
+| **Critical** | `opus` | `claude-opus-5-6` | Architecture decisions, security audits, complex refactors | High |
+| **Complex** | `sonnet` | `claude-sonnet-5-6` | Design, implementation, code review, E2E authoring | Medium (recommended) |
 | **Operational** | `haiku` | `claude-haiku-5-5` | Exploration, doc sync, lightweight repetitive work | Low |
 
 > **Prefer aliases**: write an alias (`opus` / `sonnet` / `haiku`) in the `model:` field of
@@ -417,9 +417,9 @@ output/reports/                <- Human-readable summaries (Git-managed)
 
 Older models (`claude-opus-4`, `claude-sonnet-3-5`, `claude-haiku-3-5`, etc.) are discouraged in this template.
 
-> **The default effort differs per model**: `medium` on Opus 5.5 / Sonnet 5.5 / Haiku 5.5, `high` on every other model that supports effort (`xhigh` on Opus 4.7). A skill's or agent's `effort:` overrides the
-> session default, so when review or design work runs on Opus 5.5, check that `high` or above is set explicitly. The `best` alias
-> resolves to Fable where available and to Opus otherwise. Fable suits multi-hour autonomous runs, but its safety classifiers fall
+> **The default effort differs per model**: `medium` on Opus 5.5 and later / Sonnet 5.5 and later / Haiku 5.5 / Fable 5.2, `high` on every other model that supports effort (`xhigh` on Opus 4.7). A skill's or agent's `effort:` overrides the
+> session default, so when review or design work runs on Opus, check that `high` or above is set explicitly. A level saved for Opus 5.5 / Sonnet 5.5 does not carry over to 5.6 (v2.1.354).
+> From v2.1.354 `opus` / `sonnet` resolve to 5.6 on most plans (on Enterprise, 5.5 until an admin allows 5.6). Since v2.1.321 the `best` alias resolves to the same model as `opus`. Fable suits multi-hour autonomous runs, but its safety classifiers fall
 > back to Opus in the cybersecurity / biology domains.
 
 ### 13.1b The effort (reasoning depth) axis
@@ -437,7 +437,7 @@ is limited (for example on a Pro plan), raising effort is more cost-effective th
 > The skills and agents in this template **pin `effort:` but deliberately leave `model:` unpinned**.
 > Which model to run is left to the session (`/model`); this section is the guidance for that choice.
 
-> Sonnet 5.5 at `low` tends to report completion without running a real check (official prompting guide). Keep implementation
+> Sonnet 5.5 at `low` tends to report completion without running a real check (official prompting guide; the Sonnet 5.6 guide also says lower effort means the model checks its work less). Keep implementation
 > work at `medium` or above and leave the verification gate (`verify-gate.sh`) on the standard profile or stricter.
 
 When to move effort (official best practices; `medium` is the baseline for everyday feature work):

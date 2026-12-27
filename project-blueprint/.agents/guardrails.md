@@ -14,7 +14,7 @@
 | --- | --- | --- |
 | Layer 0 サンドボックス | 任意(`sandbox`) | 既定で有効。`.codex/config.toml` の権限プロファイル `blueprint`(書込はワークスペースだけ、ネットワークは都度確認) |
 | Layer 1 フック | `.claude/settings.json` の `hooks` | `.codex/hooks.json`。`.agents/hooks/lib/codex-adapter.sh` 経由で同じスクリプトを呼ぶ |
-| Layer 2 禁止・確認 | `permissions.deny` / `ask` | `.codex/rules/default.rules` の `forbidden` / `prompt` |
+| Layer 2 禁止・確認 | `permissions.deny` / `ask` | `.codex/rules/default.rules` の `forbidden` / `prompt`(`prompt` を人が判断するよう `.codex/config.toml` で `approvals_reviewer = "user"`) |
 | Layer 2 シークレットの読取禁止 | `Read()` deny | 権限プロファイルの `deny`(同じ 25 対象。ワークスペース内 16 + ホーム配下の認証情報 9) |
 | Layer 3 個人の許可 | `.claude/settings.local.json` | `~/.codex/config.toml` と `~/.codex/rules/`(リポジトリには置かない) |
 | ハーネス自体の保護 | `protect-files.sh` + `config-guard.sh` | 権限プロファイルで `.git` `.agents` `.codex` `.claude/settings*.json` を読取専用にする + `protect-files.sh` |
@@ -49,7 +49,7 @@ Codex のファイル編集は `apply_patch` として届き、パッチ本文�
 この解析はアダプタ独自のもので、Codex 本体の解析と完全に同じである保証は無い。読めない形を止める方向に倒してあるが、秘密情報の保護はフックだけに頼らず、
 権限プロファイルの `deny` と合わせて考える。
 
-### Codex で同じ保証にならない点(公式仕様と実測。2026-11-14 / codex-cli 0.162.1、2026-11-19 に 0.170.0、2026-12-06 に 0.174.0 で再実測)
+### Codex で同じ保証にならない点(公式仕様と実測。2026-11-14 / codex-cli 0.162.1、2026-11-19 に 0.170.0、2026-12-06 に 0.174.0、2026-12-27 に 0.180.0 で再実測)
 
 | 点 | 内容 | 補い方 |
 | --- | --- | --- |
@@ -57,6 +57,7 @@ Codex のファイル編集は `apply_patch` として届き、パッチ本文�
 | フックは完全な強制境界ではない | 公式ドキュメントが「有用なガードレールとして扱え」と明記。ホスト側ツール(WebSearch など)はフックを通らない | 例外の無い禁止は rules・権限プロファイル・CI にも置く |
 | フェイルクローズは版に依存する | `onFailure: block`(command / mcp_tool フック)は codex-cli 0.173.0 で入った。0.172 以前はこのキーを黙って無視する(0.162.1 の `hooks/list` で実測)。0.173 以降でも SessionEnd・PreModelRequest・PostModelRequest と async フックには付けられず、付けるとそのフックが読み込まれない(0.174.0 で実測) | ブロック系 2 本に `onFailure: block` と `--fail-closed` の両方を付けている。0.173 以降はアダプタ自体を起動できない・タイムアウト・想定外の終了コード(0 と 2 以外)でも止まる。アダプタの `--fail-closed` は版によらず、フック本体が無いときと、フックが 0 / 2 以外で異常終了したとき(`apply_patch` をファイルごとに検査している途中も含む)に止める。0.172 以前はアダプタ自体を起動できないとき(git リポジトリではないプロジェクトを、ルート以外のディレクトリから起動した場合など)は素通りする |
 | サブエージェント単位の制限が無い | カスタムエージェントは親のサンドボックスと権限を継ぐ。エージェント単位のフックも無い | 読取専用と書込範囲を `.codex/agents/*.toml` の指示文の冒頭に書き下している(強制ではない) |
+| `prompt` の判断者は設定しだい | codex-cli 0.180.0 から、`approvals_reviewer` が未設定で workspace-write のセッション(OpenAI の既定エンドポイント・`guardian_approval` 有効時)は自動レビュー(`auto_review`、Guardian の LLM)が rules の `prompt` とサンドボックス外の実行を判断し、人に聞かない(`codex debug prompt-input` で既定が `auto_review` になることを実測。`prompt` 規則が自動レビューに回る経路はソースの `exec_policy.rs` / `tools/orchestrator.rs` で確認、モデルを呼ぶ通しの確認は未実測)。人の判断を必須にする `prompt-user` は managed の `requirements.toml` 専用で、プロジェクトの `.rules` では構文エラーになる(0.180.0 の `codex execpolicy check` で実測) | `.codex/config.toml` に `approvals_reviewer = "user"` を明示する(プロジェクト層の値が効くことを 0.180.0 で実測。validator が欠落を ERROR にする)。`--approvals-reviewer auto-review` を付けて起動すると上書きされる |
 | rules は先頭一致だけ | `git push origin main --force` や `<任意> --no-verify` のように、危険なフラグが引数の途中・末尾にある形は書けない | `safety-check.sh` が正規表現で止める |
 | 権限プロファイルは beta | 読み込まれる設定のどこかに `sandbox_mode` があると(`~/.codex/config.toml` や `--sandbox` を含む)旧来の設定が使われ、シークレットの読取禁止が効かなくなる | 個人設定に `sandbox_mode` を書かない。`codex doctor` の `denied-read rules` が 0 でないことを確認する |
 | `:workspace` の継承による保護は版に依存する | 公式ドキュメントは「継げば `.git` `.agents` `.codex` が読取専用のまま」と書く。codex-cli 0.162.1 の実測では継承だけでは書込めた。0.170.0 の実測ではドキュメントどおり継承だけで読取専用になった | 対応する最小の版(0.162)でも保護されるよう、権限プロファイルで明示している(validator が欠落を ERROR にする)。`.claude/settings*.json` は組み込みの保護に含まれないので、版によらず明示が要る |

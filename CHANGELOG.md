@@ -49,6 +49,21 @@ All notable changes to this project will be documented in this file.
   - テストを 27 → 47 件に増やし、安全策を `main()` 経由で検査する(危険なフラグが引数に無いこと、改ざんされたセッション ID、二重起動、打ち切りなど)。
 - skill 数を 17 → 18、evals 34 → 36・assertions 128 → 137 に更新(README・サイト・`setup.sh` のヘルプ・ルート `CLAUDE.md`)。
 
+### Changed (週次見直し: Claude Code 2.1.354〜2.1.358 / codex-cli 0.180.0, 2026-12-27)
+
+- **Codex: `approvals_reviewer = "user"` を `.codex/config.toml` に明示した**(JP/EN)。codex-cli 0.180.0 から、`approvals_reviewer` が未設定の
+  workspace-write セッションは自動レビュー(`auto_review`、Guardian の LLM)が rules の `prompt`(push・merge・publish など)とサンドボックス外の
+  実行を判断し、人に聞かなくなった(openai/codex #68884)。信頼済みプロジェクトで `codex debug prompt-input` を見ると既定が `auto_review` になり、
+  プロジェクトの config.toml に `approvals_reviewer = "user"` を書くと消えることを 0.180.0 で実測(0.162.1 でも読込エラーにならない)。
+  人の判断を必須にする `prompt-user` は managed の `requirements.toml` 専用で、`.rules` では構文エラーになる(`codex execpolicy check` で実測)。
+  `guardrails.md` の「Codex で同じ保証にならない点」に記した。
+- **validator: `approvals_reviewer` を検査**: `.codex/config.toml` に無ければ ERROR、`user` 以外なら WARN。`--test` 104 → 106。
+- **モデル: Opus 5.6 / Sonnet 5.6 に合わせた**(v2.1.354)。`project-config.md` §13.1 の固定 ID を `claude-opus-5-6` / `claude-sonnet-5-6` に、
+  effort の既定(Opus 5.5 以降・Sonnet 5.5 以降・Haiku 5.5・Fable 5.2 は `medium`)と、5.5 向けに保存した effort が 5.6 へ引き継がれない点を追記。
+  `best` エイリアスは v2.1.321 から `opus` と同じモデルに解決するので、「Fable が使えれば Fable」という古い記述を直した(model-config)。
+  `claude-review.yml.template` の `--model` を `claude-sonnet-5-6` に、`CLAUDE_REVIEW_SETUP.md` とテンプレートのコメントにあった
+  `claude-sonnet-5` / `claude-haiku-4-5-20251001` を現行 ID に更新。`/harness-refine` の参照先に Opus 5.6 / Sonnet 5.6 / Fable 5.2 のプロンプトガイドを追加。
+
 ### Changed (週次見直し: Claude Code 2.1.347〜2.1.353 / codex-cli 0.178.0〜0.179.0, 2026-12-20)
 
 - **`config-guard.sh`: user settings の `disableAllHooks: true` もセッションへの適用を止める**(JP/EN)。v2.1.353 から

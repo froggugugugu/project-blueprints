@@ -404,8 +404,8 @@ output/reports/                ← 人間向けサマリー（Git管理）
 | Tier | エイリアス | 固定 ID | 用途 | コスト感 |
 | ---- | ---------- | ------- | ---- | -------- |
 | **Frontier** | `fable` | `claude-fable-5-2` | 数時間〜複数日の自律実行・根本原因調査・難度の高い設計判断（既定にはならない。明示して使う） | 最高 |
-| **Critical** | `opus` | `claude-opus-5-5` | アーキテクチャ判断・セキュリティ監査・複雑なリファクタリング | 高 |
-| **Complex** | `sonnet` | `claude-sonnet-5-5` | 設計・実装・コードレビュー・E2E 作成 | 中（推奨） |
+| **Critical** | `opus` | `claude-opus-5-6` | アーキテクチャ判断・セキュリティ監査・複雑なリファクタリング | 高 |
+| **Complex** | `sonnet` | `claude-sonnet-5-6` | 設計・実装・コードレビュー・E2E 作成 | 中（推奨） |
 | **Operational** | `haiku` | `claude-haiku-5-5` | 探索・ドキュメント同期・軽量な繰り返し作業 | 低 |
 
 > **エイリアスを既定にする**: `.claude/agents/*.md` の `model:` にはエイリアス（`opus` / `sonnet` / `haiku`）を書く。
@@ -415,9 +415,9 @@ output/reports/                ← 人間向けサマリー（Git管理）
 
 旧モデル（`claude-opus-4`, `claude-sonnet-3-5`, `claude-haiku-3-5` 等）は本テンプレートでは非推奨。
 
-> **effort の既定はモデルで違う**: Opus 5.5 / Sonnet 5.5 / Haiku 5.5 は `medium`、それ以外の effort 対応モデルは `high`(Opus 4.7 は `xhigh`)。skill / agent の `effort:` はセッションの既定を上書きするので、
-> レビュー・設計系を Opus 5.5 で走らせるなら `high` 以上が明示されているか確認する。`best` エイリアスは Fable が使えれば Fable、
-> 無ければ Opus に解決する。Fable は数時間規模の自律実行に向く一方、cybersecurity / biology 領域では安全分類器で Opus にフォールバックする。
+> **effort の既定はモデルで違う**: Opus 5.5 以降 / Sonnet 5.5 以降 / Haiku 5.5 / Fable 5.2 は `medium`、それ以外の effort 対応モデルは `high`(Opus 4.7 は `xhigh`)。skill / agent の `effort:` はセッションの既定を上書きするので、
+> レビュー・設計系を Opus で走らせるなら `high` 以上が明示されているか確認する。Opus 5.5 / Sonnet 5.5 向けに保存した effort は 5.6 へ引き継がれない(v2.1.354)。
+> `opus` / `sonnet` は v2.1.354 から多くのプランで 5.6 に解決する(Enterprise は管理者が許可するまで 5.5)。`best` エイリアスは v2.1.321 から `opus` と同じモデルに解決する。Fable は数時間規模の自律実行に向く一方、cybersecurity / biology 領域では安全分類器で Opus にフォールバックする。
 
 ### 13.1b effort（推論深度）の軸
 
@@ -434,7 +434,7 @@ output/reports/                ← 人間向けサマリー（Git管理）
 > 本テンプレートの skill / agent は **`model:` を固定せず `effort:` のみ指定**している。
 > どのモデルで走らせるかはセッション側（`/model`）の判断に委ね、本節はその指針として使う。
 
-> Sonnet 5.5 の `low` は、検証を実行せずに完了を報告しがち(公式プロンプティングガイド)。実装系は `medium` 以上にし、
+> Sonnet 5.5 の `low` は、検証を実行せずに完了を報告しがち(公式プロンプティングガイド。Sonnet 5.6 のガイドも、effort を下げるほど自分の作業の確認が減ると書く)。実装系は `medium` 以上にし、
 > 検証ゲート(`verify-gate.sh`)を standard 以上で有効にしておく。
 
 effort の動かし方(公式 best-practices。`medium` が日常の機能実装の基準):

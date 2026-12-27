@@ -16,3 +16,6 @@
 
 # Skill eval runs (raw results, workspaces); committed baselines live in evals/baseline/
 /evals/results/
+
+# Python bytecode (created when the validator / tests run)
+__pycache__/
