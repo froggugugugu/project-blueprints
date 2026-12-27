@@ -51,11 +51,11 @@ jobs:
           anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
           # v1 の入力は prompt / claude_args。beta 時代の model / max_turns / direct_prompt は受け付けない
           # モデル（コスト/品質のトレードオフ）:
-          # - claude-opus-5-5: 高品質レビュー、コスト高
-          # - claude-sonnet-5: 標準レビュー、推奨
-          # - claude-haiku-4-5-20251001: 軽量レビュー、簡易チェック
+          # - claude-opus-5-6: 高品質レビュー、コスト高
+          # - claude-sonnet-5-6: 標準レビュー、推奨
+          # - claude-haiku-5-5: 軽量レビュー、簡易チェック
           # --max-turns はコスト guardrail（暴走防止）
-          claude_args: "--model claude-sonnet-5-5 --max-turns 10"
+          claude_args: "--model claude-sonnet-5-6 --max-turns 10"
           # レビュー指示（プロジェクト固有の観点。prompt があると @claude を待たず自動実行になる）
           prompt: |
             このリポジトリは `AGENTS.md`・`CLAUDE.md` と `project-config.md` に定義された規約に従う。

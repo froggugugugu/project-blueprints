@@ -593,6 +593,14 @@ def m_codex_approval_never(root: Path) -> None:
     _codex_config(root, 'approval_policy = "on-request"', 'approval_policy = "never"')
 
 
+def m_codex_reviewer_missing(root: Path) -> None:
+    _codex_config(root, 'approvals_reviewer = "user"\n', "")
+
+
+def m_codex_reviewer_auto(root: Path) -> None:
+    _codex_config(root, 'approvals_reviewer = "user"', 'approvals_reviewer = "auto_review"')
+
+
 def m_codex_sandbox_mode_with_profile(root: Path) -> None:
     _codex_config(root, 'default_permissions = "blueprint"', 'default_permissions = "blueprint"\nsandbox_mode = "workspace-write"')
 
@@ -764,6 +772,8 @@ CASES = [
     ("Codex: onFailure に不正な値", m_codex_on_failure_bad_value, "onFailure `deny` は不正です"),
     ("Codex: アダプタが無い", m_codex_adapter_missing, "Codex 用アダプタがありません"),
     ("Codex: approval_policy = never", m_codex_approval_never, "確認なしで実行します"),
+    ("Codex: approvals_reviewer が無い", m_codex_reviewer_missing, "`approvals_reviewer = \"user\"` がありません"),
+    ("Codex: approvals_reviewer = auto_review", m_codex_reviewer_auto, "人ではなく自動レビューに判断させます"),
     ("Codex: 権限プロファイルと sandbox_mode の併用", m_codex_sandbox_mode_with_profile, "両方あります"),
     ("Codex: ハーネスが書込可能", m_codex_harness_writable, "`.agents` が読取専用になっていません"),
     ("Codex: シークレットの読取禁止が Claude Code 側とずれる", m_codex_secret_readable, "`*.pem` が Codex の権限プロファイルで deny になっていません"),

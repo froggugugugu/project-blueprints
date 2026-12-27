@@ -17,6 +17,11 @@
 # コマンドの実行前に確認する場面を Codex に任せる。`never` にすると確認なしで進むため使わない
 approval_policy = "on-request"
 
+# 確認を誰が判断するか。codex-cli 0.180.0 から、未設定だと workspace-write のセッションは自動レビュー(auto_review: Guardian の LLM)
+# が rules の `prompt`(push・merge・publish など)とサンドボックス外の実行を判断し、人に聞かなくなる。
+# Claude Code の `ask` と同じく毎回人が確認するため明示する(0.162.1 でも読込エラーにならないことを確認済み)
+approvals_reviewer = "user"
+
 # 権限プロファイル(beta)。下の [permissions.blueprint] を既定にする。
 # 注意: 読み込まれる設定のどこかに `sandbox_mode` があると(~/.codex/config.toml や --sandbox を含む)、
 # Codex は旧来のサンドボックス設定を使い、このプロファイル(シークレットの読取禁止)は効かなくなる

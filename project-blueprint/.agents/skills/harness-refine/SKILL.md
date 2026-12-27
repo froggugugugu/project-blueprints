@@ -279,7 +279,7 @@ Round 0 の出力(会話 + 最終レポートに記載):「取得ソースと取
 | claude.com/blog `steering-claude-code-skills-hooks-rules-subagents-and-more` | CLAUDE.md / rules / skills / hooks / subagents / output styles の使い分け | 4, 10 |
 | code.claude.com/docs `changelog`(直近 30 版。`whats-new` は更新が止まることがあるので補助) | 新機能・既定値変更・削除された挙動の検知(rubric 自己進化の入力) | 全項目 |
 | code.claude.com/docs `tools-reference` | ツールのモデル別可用性(Task ツール等) | 5, 10 |
-| platform.claude.com/docs `prompt-engineering/prompting-claude-{opus-5,opus-5-5,fable-5,fable-5-1}` + `claude-prompting-best-practices` | Claude 5 系で逆効果になる指示(過剰検証・過剰委譲・保守的レビュー・思考の開示)の除去 | 10, 11, 12 |
+| platform.claude.com/docs `prompt-engineering/prompting-claude-{opus-5,opus-5-5,opus-5-6,sonnet-5-6,fable-5,fable-5-1,fable-5-2}` + `claude-prompting-best-practices` | Claude 5 系で逆効果になる指示(過剰検証・過剰委譲・保守的レビュー・思考の開示)の除去 | 10, 11, 12 |
 | agentskills.io `specification` / `skill-creation/evaluating-skills` | description 上限 / `evals/evals.json` 形式 / assertion の書き方 | 11, 15 |
 | claude.com/blog `a-harness-for-every-task-dynamic-workflows-in-claude-code` | workflow パターン(fan-out / adversarial verify / loop-until-done) | 4, 9 |
 | anthropic.com/research(旧 engineering)`writing-tools-for-agents` | ツール定義の明確さ・トークン効率 | 10, 11 |

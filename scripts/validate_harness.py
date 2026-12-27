@@ -1305,6 +1305,16 @@ def check_codex_config(root: Path, rep: Report) -> dict[str, object]:
 
     if top.get("approval_policy") == "never":
         rep.error(where, '`approval_policy = "never"` は確認なしで実行します — 共有設定では使えません(constitution ⑤)')
+    # codex-cli 0.180.0 から、approvals_reviewer が未設定の workspace-write セッションは auto_review(Guardian の LLM)が
+    # rules の `prompt` を判断し、人に聞かない(codex-rs/core/src/config/mod.rs #68884。`codex debug prompt-input` で実測)
+    reviewer = top.get("approvals_reviewer")
+    if top.get("approval_policy") != "never":
+        if reviewer is None:
+            rep.error(where, '`approvals_reviewer = "user"` がありません — codex-cli 0.180.0 以降は rules の `prompt`(push・merge など)を'
+                             ' 自動レビュー(LLM)が判断し、Claude Code の `ask` のように人が確認しなくなります')
+        elif reviewer != "user":
+            rep.warn(where, f'`approvals_reviewer = "{reviewer}"` は rules の `prompt` を人ではなく自動レビューに判断させます'
+                            ' — Claude Code の `ask`(毎回人が確認)と保証が揃いません')
     for key in sorted(CODEX_PROJECT_IGNORED_KEYS & (set(top) | {t.split(".")[0] for t in tables if t})):
         rep.warn(where, f"`{key}` はプロジェクトの config.toml では無視されます(~/.codex/config.toml に書く)")
     if tables.get("features", {}).get("hooks") is False:

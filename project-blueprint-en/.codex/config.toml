@@ -17,6 +17,11 @@
 # Let Codex decide when to ask before running a command. `never` proceeds without asking, so it is not used
 approval_policy = "on-request"
 
+# Who decides on approvals. From codex-cli 0.180.0, when this is unset, workspace-write sessions hand rules `prompt`
+# decisions (push, merge, publish, ...) and out-of-sandbox runs to automatic review (auto_review: the Guardian LLM)
+# instead of asking you. Set it so a person confirms every time, like Claude Code's `ask` (0.162.1 loads it without error)
+approvals_reviewer = "user"
+
 # Permission profile (beta). Makes [permissions.blueprint] below the default.
 # Caution: if `sandbox_mode` appears anywhere in the loaded config (including ~/.codex/config.toml or --sandbox),
 # Codex uses the older sandbox settings and this profile (the secret-read denial) stops applying

@@ -289,7 +289,7 @@ The skeleton is in [references/report-template.md](references/report-template.md
 | claude.com/blog `steering-claude-code-skills-hooks-rules-subagents-and-more` | when to use CLAUDE.md / rules / skills / hooks / subagents / output styles | 4, 10 |
 | code.claude.com/docs `changelog` (last 30 versions; `whats-new` sometimes stops updating, so treat it as secondary) | detecting new features, default changes and removed behaviors (input to rubric self-evolution) | all |
 | code.claude.com/docs `tools-reference` | per-model tool availability (Task tools etc.) | 5, 10 |
-| platform.claude.com/docs `prompt-engineering/prompting-claude-{opus-5,opus-5-5,fable-5,fable-5-1}` + `claude-prompting-best-practices` | removing instructions that backfire on Claude 5-family models (over-verification, over-delegation, conservative review, reasoning disclosure) | 10, 11, 12 |
+| platform.claude.com/docs `prompt-engineering/prompting-claude-{opus-5,opus-5-5,opus-5-6,sonnet-5-6,fable-5,fable-5-1,fable-5-2}` + `claude-prompting-best-practices` | removing instructions that backfire on Claude 5-family models (over-verification, over-delegation, conservative review, reasoning disclosure) | 10, 11, 12 |
 | agentskills.io `specification` / `skill-creation/evaluating-skills` | description limit / `evals/evals.json` format / writing assertions | 11, 15 |
 | claude.com/blog `a-harness-for-every-task-dynamic-workflows-in-claude-code` | workflow patterns (fan-out / adversarial verify / loop-until-done) | 4, 9 |
 | anthropic.com/research (formerly engineering) `writing-tools-for-agents` | tool-definition clarity / token efficiency | 10, 11 |
