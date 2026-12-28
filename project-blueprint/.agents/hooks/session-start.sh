@@ -149,7 +149,8 @@ if [[ -n "$HANDOFF" ]]; then
 fi
 # --- Codex 委譲モード(追加機能 codex-delegate)。on のときだけ方針を注入する。Codex 自身には出さない ---
 DELEGATE="$PROJECT_DIR/.agents/skills/codex-delegate/scripts/codex_delegate.py"
-if [[ "${BLUEPRINT_AGENT:-claude}" != "codex" && -f "$PROJECT_DIR/testreport/codex-delegate/state.json" && -f "$DELEGATE" ]]; then
+if [[ "${BLUEPRINT_AGENT:-claude}" != "codex" && -f "$DELEGATE" ]] \
+    && [[ -f "$PROJECT_DIR/testreport/codex-delegate/state.json" || -f "$PROJECT_DIR/testreport/codex-delegate/pending.json" ]]; then
     DELEGATE_RULES="$(BLUEPRINT_PROJECT_DIR="$PROJECT_DIR" python3 -B "$DELEGATE" context 2>/dev/null || true)"
     if [[ -n "$DELEGATE_RULES" ]]; then
         [[ -n "$MSG" ]] && MSG="$MSG"$'\n\n'

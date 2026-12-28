@@ -45,7 +45,7 @@ Once `on` prints the rules, follow them in this session right away. If it prints
 | -------------------------- | ----------------------------- |
 | `/codex:review` | `python3 $D run review [--base <ref>]` |
 | `/codex:adversarial-review` | `python3 $D run adversarial-review [--base <ref>] "<focus>"` |
-| `/codex:rescue` | `python3 $D run task [--write] [--resume] "<request>"` (`--prompt-file <path>` for a long request) |
+| `/codex:rescue` | `python3 $D run task [--write] [--resume] "<request>"` (for a long request, write it under `testreport/codex-delegate/` or `output/` and pass `--prompt-file <path>`) |
 | `/codex:transfer` | `python3 $D run transfer`, only when the user says they want to continue in Codex |
 | `/codex:status` `/codex:result` `/codex:cancel` | `python3 $D run jobs` / `run result [id]` / `run cancel [id]` |
 
@@ -56,8 +56,8 @@ Job records are shared, so a job started either way shows up in both.
 | Code | Meaning | Next step |
 | ---- | ------- | --------- |
 | 0 | Done | Review: judge each finding. Write task: read the diff and run the verification command |
-| 2 | The mode is off, or `--write` was used at level `review` | Do not call Codex another way; Claude does the work or asks the user |
-| 3 | Protected files (`.claude/`, `.agents/`, `AGENTS.md` and so on) changed during the run | Show the files and ask the user whether to keep or restore them |
+| 2 | The mode is off, `--write` was used at level `review`, another write task is running, or `--prompt-file` is outside the allowed directories | Do not call Codex another way; Claude does the work or asks the user |
+| 3 | Protected files (`.claude/`, `.agents/`, `AGENTS.md` and so on) changed during the run, or since a previous write task that was interrupted | Show the files and ask the user whether to keep or restore them |
 | Other | Codex failed (usage limit, not logged in and so on) | Report the output and continue with Claude |
 
 ## Cautions

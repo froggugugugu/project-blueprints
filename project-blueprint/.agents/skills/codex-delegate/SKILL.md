@@ -45,7 +45,7 @@ Codex から `$codex-delegate` で呼ばれたときは、Claude Code 用のモ�
 | -------------------------- | ------------------------------ |
 | `/codex:review` | `python3 $D run review [--base <ref>]` |
 | `/codex:adversarial-review` | `python3 $D run adversarial-review [--base <ref>] "<観点>"` |
-| `/codex:rescue` | `python3 $D run task [--write] [--resume] "<依頼>"`(長い依頼は `--prompt-file <path>`) |
+| `/codex:rescue` | `python3 $D run task [--write] [--resume] "<依頼>"`(長い依頼は `testreport/codex-delegate/` か `output/` に書いて `--prompt-file <path>`) |
 | `/codex:transfer` | `python3 $D run transfer`。利用者が Codex で続けたいと言ったときだけ |
 | `/codex:status` `/codex:result` `/codex:cancel` | `python3 $D run jobs` / `run result [id]` / `run cancel [id]` |
 
@@ -56,8 +56,8 @@ Codex から `$codex-delegate` で呼ばれたときは、Claude Code 用のモ�
 | コード | 意味 | 次の一手 |
 | ------ | ---- | -------- |
 | 0 | 完了 | レビューは指摘の採否を判断する。書込みは差分を読み、検証コマンドを実行する |
-| 2 | モードが off、または段階 `review` で `--write` を使った | 別の経路で Codex を呼ばず、Claude が行うか利用者に確認する |
-| 3 | 委譲中に保護対象(`.claude/` `.agents/` `AGENTS.md` など)が変わった | 変わったファイルを示し、残すか戻すかを利用者に聞く |
+| 2 | モードが off、段階 `review` で `--write` を使った、別の書込みタスクが走っている、または `--prompt-file` の場所が範囲外 | 別の経路で Codex を呼ばず、Claude が行うか利用者に確認する |
+| 3 | 委譲中に保護対象(`.claude/` `.agents/` `AGENTS.md` など)が変わった。前回の書込みタスクが中断していて、その後に変わっていた場合も含む | 変わったファイルを示し、残すか戻すかを利用者に聞く |
 | それ以外 | Codex の失敗(使用上限・未ログインなど) | 出力を伝え、Claude で続ける |
 
 ## 注意

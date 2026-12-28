@@ -27,6 +27,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -44,7 +45,12 @@ PROTECTED = (
     ".agents", ".codex", ".claude", "CLAUDE.md", "AGENTS.md", "REVIEW.md", "constitution.md",
     "project-config.md", ".mcp.json", "input/requirements",
 )
-SKIP_DIRS = {"worktrees", "agent-memory-local", "__pycache__", "node_modules"}
+# 比べないのはこの 2 か所だけ(ルートからの完全なパス)。名前だけで除くと .agents/hooks/node_modules/ などに置かれたものを見落とす
+SKIP_PATHS = {".claude/worktrees", ".claude/agent-memory-local"}
+# --prompt-file で読んでよい場所と、その中でも送らない名前(.claude/settings.json の Read() deny と同じ対象)
+PROMPT_DIRS = ("testreport/codex-delegate", "output")
+SECRET_NAME = re.compile(
+    r"^(\.env(\..*)?|\.npmrc|credentials\.json|service-account\.json|id_(rsa|ed25519|ecdsa|dsa)|.*\.(pem|key|p12|pfx|jks|keystore)|secrets)$", re.I)
 # verify-gate.sh の NON_SOURCE_RE と同じ対象(検証を求めないファイル)
 NON_SOURCE = re.compile(
     r"(^|/)(output|docs|input|testreport|\.claude|\.agents|\.codex|\.github|node_modules|dist|build|coverage)(/|$)"
@@ -64,6 +70,7 @@ ROOT = project_dir()
 STATE = ROOT / "testreport" / "codex-delegate"
 STATE_FILE = STATE / "state.json"
 RUNS = STATE / "runs.jsonl"
+PENDING = STATE / "pending.json"   # 書込みタスクの開始前の状態。比較まで終えたら消す
 
 
 def is_ja() -> bool:
@@ -202,7 +209,8 @@ def protected_snapshot() -> dict[str, str]:
             for base, dirs, files in os.walk(top):
                 # ディレクトリへのリンク(.claude/skills/<名前>)は中へ入らず、リンク先だけを比べる
                 links = [d for d in dirs if (Path(base) / d).is_symlink()]
-                dirs[:] = [d for d in dirs if d not in SKIP_DIRS and d not in links]
+                dirs[:] = [d for d in dirs if d not in links
+                           and (Path(base) / d).relative_to(ROOT).as_posix() not in SKIP_PATHS]
                 for name in files + links:
                     p = Path(base) / name
                     snap[p.relative_to(ROOT).as_posix()] = digest(p)
@@ -231,6 +239,87 @@ def worktree_snapshot() -> dict[str, str]:
 
 def changed(before: dict[str, str], after: dict[str, str]) -> list[str]:
     return sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+
+
+def print_touched(touched: list[str]) -> None:
+    print("\n" + t("[codex-delegate] 警告: 委譲中に保護対象が変わりました。自動では戻していません。内容を利用者に示し、判断を仰ぐこと:",
+                   "[codex-delegate] WARNING: protected files changed during the run. Nothing was reverted. Show the user and let them decide:"))
+    for f in touched:
+        print(f"  {f}")
+
+
+def pid_alive(pid: object) -> bool:
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except OSError:
+        return True
+    return True
+
+
+def leftover() -> tuple[bool, list[str]]:
+    """前の書込みタスクの残り。(まだ走っている, 中断したあと変わっている保護対象)。"""
+    if not PENDING.exists():
+        return False, []
+    try:
+        data = json.loads(PENDING.read_text(encoding="utf-8"))
+        pid, before = data["pid"], data["protected"]
+        if not isinstance(before, dict):
+            raise ValueError
+    except (OSError, ValueError, KeyError, TypeError):
+        # 読めない記録を「変化なし」と扱わない
+        return False, [t("(開始前の記録が壊れていて比べられません)", "(the baseline is unreadable, so nothing could be compared)")]
+    if pid_alive(pid):
+        return True, []
+    return False, changed(before, protected_snapshot())
+
+
+class Interrupted(Exception):
+    def __init__(self, signum: int):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def _raise_interrupted(signum, _frame):
+    raise Interrupted(signum)
+
+
+def call_companion(cmd: list[str]) -> tuple[int, bool]:
+    """(終了コード, 中断されたか)。止められても呼び出し元が比較まで進めるように、シグナルを受け止める。"""
+    signals = [getattr(signal, n) for n in ("SIGTERM", "SIGINT", "SIGHUP") if hasattr(signal, n)]
+    old = {s: signal.signal(s, _raise_interrupted) for s in signals}
+    proc = None
+    try:
+        proc = subprocess.Popen(cmd, cwd=ROOT, env=companion_env(), stdin=subprocess.DEVNULL)
+        return proc.wait(), False
+    except Interrupted as e:
+        for s in signals:
+            signal.signal(s, signal.SIG_IGN)   # 後始末と比較を二度目のシグナルで抜けさせない
+        if proc is not None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+        return 128 + e.signum, True
+    finally:
+        if proc is None or proc.returncode is not None:
+            for s, h in old.items():
+                signal.signal(s, h)
+
+
+def prompt_from_file(name: str) -> str | None:
+    """依頼文のファイル。中身は OpenAI に送られるので、決まった場所の、秘密情報でない名前だけを読む(リンクは辿った先で判定)。"""
+    path = Path(name).resolve()
+    for d in PROMPT_DIRS:
+        base = (ROOT / d).resolve()
+        if base in path.parents and not any(SECRET_NAME.match(x) for x in path.relative_to(base).parts):
+            return path.read_text(encoding="utf-8").strip()
+    return None
 
 
 def mark_edit() -> None:
@@ -315,7 +404,17 @@ def cmd_run(a: argparse.Namespace) -> int:
     elif a.kind == "task":
         text = " ".join(a.prompt).strip()
         if a.prompt_file:
-            text = Path(a.prompt_file).read_text(encoding="utf-8").strip()
+            try:
+                loaded = prompt_from_file(a.prompt_file)
+            except (OSError, UnicodeDecodeError) as e:
+                print(f"--prompt-file: {e}", file=sys.stderr)
+                return 1
+            if loaded is None:
+                print(t("--prompt-file に使えるのは次の配下のファイルだけです(秘密情報の名前は不可): ",
+                        "--prompt-file accepts only files under these directories (and no secret file names): ")
+                      + ", ".join(PROMPT_DIRS), file=sys.stderr)
+                return EXIT_REFUSED
+            text = loaded
         if not text:
             print(t("依頼文がありません", "The request is empty"), file=sys.stderr)
             return 1
@@ -331,10 +430,27 @@ def cmd_run(a: argparse.Namespace) -> int:
         if getattr(a, "id", None):
             args.append(a.id)
 
+    if write:
+        running, touched = leftover()
+        if running:
+            print(t("別の書込みタスクが走っています。終わってから実行すること。走っていないのに出るときは消す: ",
+                    "Another write task is running; wait for it. If none is running, delete: ") + str(PENDING), file=sys.stderr)
+            return EXIT_REFUSED
+        PENDING.unlink(missing_ok=True)
+        if touched:
+            print(t("前回の書込みタスクは途中で止まっています。今回は起動していません。",
+                    "The previous write task was interrupted. Nothing was started this time."))
+            print_touched(touched)
+            return EXIT_PROTECTED
     before_protected = protected_snapshot() if write else {}
     before_tree = worktree_snapshot() if write else {}
+    if write:
+        # 強制終了(SIGKILL)でも次の実行と SessionStart が比べられるように、開始前の状態を残す。
+        # Codex が書ける場所なので、通常の比較には手元の before_protected を使う
+        STATE.mkdir(parents=True, exist_ok=True)
+        PENDING.write_text(json.dumps({"pid": os.getpid(), "protected": before_protected}), encoding="utf-8")
     started = time.time()
-    code = subprocess.call(["node", str(companion), *args], cwd=ROOT, env=companion_env(), stdin=subprocess.DEVNULL)
+    code, interrupted = call_companion(["node", str(companion), *args])
     if a.kind in ("review", "adversarial-review", "task", "transfer"):
         log_run(a.kind, write, time.time() - started, code)
     if not write:
@@ -352,11 +468,10 @@ def cmd_run(a: argparse.Namespace) -> int:
             mark_edit()
         print(t("差分を読み、検証コマンドを実行してから完了にすること。", "Read the diff and run the verification command before calling it done."))
     touched = changed(before_protected, protected_snapshot())
+    if not interrupted:
+        PENDING.unlink(missing_ok=True)   # 中断時は Codex 側がまだ動いていることがあるので残し、次回もう一度比べる
     if touched:
-        print("\n" + t("[codex-delegate] 警告: 委譲中に保護対象が変わりました。自動では戻していません。内容を利用者に示し、判断を仰ぐこと:",
-                       "[codex-delegate] WARNING: protected files changed during the run. Nothing was reverted. Show the user and let them decide:"))
-        for f in touched:
-            print(f"  {f}")
+        print_touched(touched)
         return EXIT_PROTECTED
     return code
 
@@ -412,6 +527,9 @@ def cmd_status(_: argparse.Namespace) -> int:
     counts = recent_runs()
     print(t("直近 7 日の委譲: ", "Delegated in the last 7 days: ")
           + (", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "0"))
+    touched = leftover()[1]
+    if touched:
+        print_touched(touched)
     return 0 if not problems else 1
 
 
@@ -420,6 +538,9 @@ def cmd_context(_: argparse.Namespace) -> int:
     lv = level()
     if lv:
         print(rules(lv))
+    touched = leftover()[1]
+    if touched:
+        print_touched(touched)
     return 0
 
 

@@ -12,9 +12,11 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -29,6 +31,8 @@ import json, os, pathlib, sys
 pathlib.Path(os.environ["FAKE_CALLS"]).open("a").write(json.dumps({"args": sys.argv[1:], "data": os.environ.get("CLAUDE_PLUGIN_DATA")}) + "\n")
 for f in filter(None, os.environ.get("FAKE_EDIT", "").split(",")):
     p = pathlib.Path(f); p.parent.mkdir(parents=True, exist_ok=True); p.write_text("by codex\n")
+if os.environ.get("FAKE_HANG"):
+    import time; time.sleep(60)
 sys.exit(int(os.environ.get("FAKE_EXIT", "0")))
 '''
 FAKE_CODEX = 'import os\nprint(os.environ.get("FAKE_LOGIN", "Logged in using ChatGPT"))\nraise SystemExit(int(os.environ.get("FAKE_LOGIN_EXIT", "0")))\n'
@@ -154,10 +158,56 @@ class Run(Base):
 
     def test_prompt_file_and_empty(self):
         self.cli("on")
-        (self.tmp / "p.txt").write_text("long request\n")
-        self.cli("run", "task", "--prompt-file", str(self.tmp / "p.txt"))
+        (self.root / "output").mkdir()
+        (self.root / "output/p.txt").write_text("long request\n")
+        self.cli("run", "task", "--prompt-file", "output/p.txt")
         self.assertTrue(self.sent()[0]["args"][-1].endswith("long request"))
         self.assertEqual(self.cli("run", "task")[0], 1)
+
+    def test_prompt_file_outside_or_secret_is_refused(self):
+        self.cli("on")
+        (self.root / "output/secrets").mkdir(parents=True)
+        for rel in (".env", "output/.env", "output/a.pem", "output/secrets/x.txt"):
+            (self.root / rel).write_text("SECRET\n")
+        (self.root / "output/link.txt").symlink_to(self.root / ".env")
+        for rel in (".env", "output/.env", "output/a.pem", "output/secrets/x.txt", "output/link.txt", "output/../.env", "/etc/hosts"):
+            self.assertEqual(self.cli("run", "task", "--prompt-file", rel)[0], 2, rel)
+        self.assertEqual(self.cli("run", "task", "--prompt-file", "output/none.txt")[0], 1)
+        self.assertEqual(self.sent(), [])
+
+    def start_hanging(self):
+        p = subprocess.Popen([sys.executable, "-B", REL, "run", "task", "--write", "fix"], cwd=self.root, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, env={**self.env, "FAKE_HANG": "1", "FAKE_EDIT": "AGENTS.md"})
+        self.addCleanup(p.stdout.close)
+        for _ in range(100):
+            if (self.root / "AGENTS.md").read_text() == "by codex\n":
+                return p
+            time.sleep(0.1)
+        p.kill()
+        self.fail("fake node did not start")
+
+    def test_sigterm_still_reports(self):
+        self.cli("on")
+        p = self.start_hanging()
+        self.assertEqual(self.cli("run", "task", "--write", "second")[0], 2)   # 同時に 1 本だけ
+        p.send_signal(signal.SIGTERM)
+        out = p.communicate(timeout=20)[0]
+        self.assertEqual(p.returncode, 3, out)
+        self.assertIn("AGENTS.md", out)
+
+    def test_sigkill_is_reported_later(self):
+        self.cli("on")
+        p = self.start_hanging()
+        p.kill()
+        p.wait()
+        self.cli("off")
+        self.assertIn("AGENTS.md", self.cli("context")[1])   # off にしても SessionStart で伝える
+        self.cli("on")
+        n = len(self.sent())
+        code, out = self.cli("run", "task", "--write", "next")
+        self.assertEqual(code, 3, out)
+        self.assertEqual(len(self.sent()), n)
+        self.assertEqual(self.cli("run", "task", "--write", "next")[0], 0)   # 知らせたあとは進める
 
     def test_failure_code_is_passed_on(self):
         self.cli("on")
@@ -179,12 +229,16 @@ class Run(Base):
 
     def test_protected_change_is_reported_not_reverted(self):
         self.cli("on")
-        for f in (".claude/settings.json", "AGENTS.md", ".codex/new.toml"):
+        for f in (".claude/settings.json", "AGENTS.md", ".codex/new.toml", ".agents/hooks/node_modules/x.js", ".agents/skills/a/__pycache__/x.pyc", ".agents/skills/worktrees/SKILL.md"):
             code, out = self.cli("run", "task", "--write", "fix", FAKE_EDIT=f)
             self.assertEqual(code, 3, f)
             self.assertIn(f, out)
             self.assertEqual((self.root / f).read_text(), "by codex\n")
             (self.root / f).write_text("reset\n")
+
+    def test_local_worktrees_are_not_compared(self):
+        self.cli("on")
+        self.assertEqual(self.cli("run", "task", "--write", "fix", FAKE_EDIT=".claude/worktrees/w/a.py")[0], 0)
 
     def test_status_counts(self):
         self.cli("on")
