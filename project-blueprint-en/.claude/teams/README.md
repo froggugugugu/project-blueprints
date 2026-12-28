@@ -255,6 +255,7 @@ These skills are designed to be called standalone, outside team contexts:
 - **`/review-fix`**: Auto-fixes CodeRabbit / Copilot review comments on a given PR number
 - **`/limit-resume`**: Prepares the runner that works through a task queue unattended, waiting out usage limits (the runner starts outside the session)
 - **`/always-on`** (optional; `setup.sh --with always-on`): a team starts subtasks inside a session and stops when the session ends. The always-on runner keeps going outside any session and starts a new run per batch of events (a run may use teams and skills)
+- **`/codex-delegate`** (optional; `setup.sh --with codex-delegate`): while on, reviews, investigation and implementation with a settled spec go to the Codex CLI, inside a team too. Run one write task at a time and keep it off files a teammate owns
 
 ## Subagent Dispatch Guide
 

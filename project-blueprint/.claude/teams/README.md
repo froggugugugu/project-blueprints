@@ -255,6 +255,7 @@ project-root/
 - **`/review-fix`**: 指定 PR の CodeRabbit / Copilot レビュー指摘を自動修正
 - **`/limit-resume`**: 使用上限を待ってタスクキューを無人で回すランナーを準備する(ランナーはセッション外で起動)
 - **`/always-on`**(追加機能。`setup.sh --with always-on`): team はセッションの中でサブタスクを起動し、セッションが終われば止まる。常時稼働ランナーはセッションの外で動き続け、イベントごとに新しいランを起こす(ランの中で team や skill を使ってよい)
+- **`/codex-delegate`**(追加機能。`setup.sh --with codex-delegate`): on の間、team の中でもレビュー・調査・仕様の固まった実装を Codex CLI に回す。書込みタスクは同時に 1 本だけにし、teammate の担当ファイルと重ねない
 
 ## サブエージェント dispatch ガイド
 

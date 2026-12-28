@@ -479,6 +479,7 @@ the cache, so pick it at session start.
 | `/review-fix` | Complex | Must correctly understand review intent |
 | `/limit-resume` | Operational | Queue formatting and launch prep (the heavy work happens in each task the runner drives) |
 | `/always-on` (optional) | Operational | Memory skeleton and launch prep (the heavy work happens in each run the runner starts) |
+| `/codex-delegate` (optional) | Operational | Switches the mode (the heavy work runs on the Codex plan) |
 
 ### 13.3 Team × model recommendations
 

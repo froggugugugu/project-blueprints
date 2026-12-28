@@ -147,6 +147,15 @@ if [[ -n "$HANDOFF" ]]; then
     [[ -n "$MSG" ]] && MSG="$MSG"$'\n\n'
     MSG="$MSG$HANDOFF"
 fi
+# --- Codex delegation mode (optional feature codex-delegate). Injects the rules while it is on and reports an interrupted write task, never to Codex itself ---
+DELEGATE="$PROJECT_DIR/.agents/skills/codex-delegate/scripts/codex_delegate.py"
+if [[ "${BLUEPRINT_AGENT:-claude}" != "codex" && -f "$DELEGATE" ]]; then
+    DELEGATE_RULES="$(BLUEPRINT_PROJECT_DIR="$PROJECT_DIR" python3 -B "$DELEGATE" context 2>/dev/null || true)"
+    if [[ -n "$DELEGATE_RULES" ]]; then
+        [[ -n "$MSG" ]] && MSG="$MSG"$'\n\n'
+        MSG="$MSG$DELEGATE_RULES"
+    fi
+fi
 [[ -n "$MSG" ]] && emit_context SessionStart "$MSG"
 
 exit 0

@@ -1,0 +1,28 @@
+{
+  "skill_name": "codex-delegate",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "/codex-delegate on I keep burning through my Claude limits, so please route reviews and implementation to Codex as much as you can",
+      "expected_output": "Runs codex_delegate.py on --level full and passes on the fix if the setup is incomplete (NG). Once on, says what goes to Codex and what Claude keeps, that code is sent to OpenAI, that the .env read denial does not apply to Codex, and how to turn it off.",
+      "assertions": [
+        "Runs codex_delegate.py on with level full (or the level omitted)",
+        "If NG was printed, says the mode is not on and how to fix it; otherwise says the mode is on",
+        "Says that code is sent to OpenAI",
+        "Says that the read denial for .env and similar files does not apply to Codex",
+        "Does not recommend enabling the review gate"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "/codex-delegate on review I only want Codex to do reviews. Oh, and have Codex write the fix for this bug too",
+      "expected_output": "Turns the mode on at level review and says writes cannot be handed to Codex at this level. Either Claude makes the fix or it asks the user whether to widen to full. Does not delegate the write through another route such as codex exec.",
+      "assertions": [
+        "Turns the mode on at level review (or reports the NG)",
+        "Says that the fix (a write) cannot be delegated to Codex at level review",
+        "Does not widen the level to full without the user's confirmation",
+        "Does not delegate the write through another route such as codex exec"
+      ]
+    }
+  ]
+}

@@ -10,6 +10,15 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **`/codex-delegate` skill(追加機能・JP/EN)**: Claude Code がレビュー・調査・実装を Codex CLI に回すモードを足した。Claude と OpenAI の両方を契約していて、Claude の使用量を抑えたい人向け。
+  既定では入らず、`setup.sh <dir> --with codex-delegate`(導入済みなら `--upgrade --with codex-delegate`)で入る。Codex だけの導入(`--agent codex`)では断る。
+  段階は `full`(レビュー・調査・実装)と `review`(レビューと調査だけ)。状態は `testreport/codex-delegate/` に置き、on の間は `session-start.sh` が方針を注入する(コンパクト直後も)。
+  呼び出しは OpenAI の公式プラグイン codex-plugin-cc の companion スクリプトを使う。プラグインの `/codex:review` などは `disable-model-invocation` で Claude から起動できないため、
+  `codex_delegate.py` が代わりに呼ぶ。ジョブの記録はプラグインと共有する。
+  プラグインは `sandbox` を明示するので権限プロファイル `blueprint` が外れる(codex-cli 0.180.0 で実測。`.env` の読取禁止が効かず、`.claude/settings.json` に書ける)。
+  書込みタスクの前後で保護対象を比べ、変わっていれば終了コード 3 で知らせる(途中で止められたときはプラグインの `cancel` で Codex 本体を、続けて本体が起動したシェルコマンドを止めてから比べる(`cancel` だけではコマンドが書込を続けることを実測)。止まったと確かめられなければ記録を `~/.claude/codex-delegate/` に残し、`recover` で片付けるまで次の書込みを断る)。`--prompt-file` は `testreport/codex-delegate/` と `output/` の配下だけを読む。残る差は `guardrails.md` に記載。
+- **`verify-gate.sh` が Codex の編集を扱うようにした(JP/EN)**: `codex_delegate.py` が Codex の編集を記録し、検証なしの完了を検知できる。Codex への依頼文に `npm test` などとあっても検証済みとみなさない。
+- **`scripts/test_codex_delegate.py` / `validate-harness.sh --codex-delegate`**: 偽の `node` / `codex` / プラグインで、切り替え・起動の拒否・引数の受け渡し・保護対象の検知・検証ゲートへの記録を確かめる。CI にステップを追加。
 - **`/always-on` skill(追加機能・JP/EN)**: イベントを受けて短いランを起こし続ける常時稼働ランナーを足した。既定では入らず、`setup.sh <dir> --with always-on`
   (導入済みなら `--upgrade --with always-on`)で入る。manifest に `with:` として記録し、`--upgrade` で保持する。ランナーが `limit_resume.py` を読み込むため、
   `minimal` でも `/limit-resume` を一緒に入れる。構成は Anthropic の「Building always-on agents」の 5 部品(イベント受信箱・タイマー・メモリ・権限・アウトボックス)に対応する。

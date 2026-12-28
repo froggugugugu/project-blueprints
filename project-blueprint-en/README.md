@@ -525,6 +525,7 @@ project-blueprint-en/
 |   |   +-- harness-refine/SKILL.md          Harness self-audit & refinement
 |   |   +-- limit-resume/                    Unattended runner that waits out usage limits
 |   |   (always-on/                         Optional: always-on runner that keeps starting short runs on events; installed with `--with always-on`)
+|   |   (codex-delegate/                    Optional: mode that routes reviews, investigation and implementation to the Codex CLI; installed with `--with codex-delegate`)
 |   |   |   +-- SKILL.md
 |   |   |   +-- scripts/limit_resume.py
 |   |
@@ -630,6 +631,7 @@ Read-only skills use `context: fork` (executed on a copy of the conversation con
 | Harness Refine | `/harness-refine <target-dir or instruction>` | Read/Write (`.claude/` scaffolding only) | -- |
 | Limit Resume | `/limit-resume [setup \| status \| stop]` | Read/Write (queue only; the runner is started outside the session) | -- |
 | Always On (optional) | `/always-on [setup \| status \| stop]` | Read/Write (memory skeleton only; the runner is started outside the session) | -- |
+| Codex Delegate (optional) | `/codex-delegate [on [full \| review] \| off \| status]` | Read/Write (mode state only; Codex does the implementation) | -- |
 
 Skill pipeline: `/brainstorm` -> `/prd` -> `/architecture` -> `/plan` -> `/implementing-features` -> `/code-review` + `/security-scan` + `/legal-check` + `/e2e-testing` + `/performance` + `/refactoring`
 
@@ -646,6 +648,17 @@ python3 .agents/skills/always-on/scripts/always_on.py stop                      
 python3 .agents/skills/always-on/scripts/always_on.py resume                    # pick up where it stopped
 alias ao='python3 .agents/skills/always-on/scripts/always_on.py'                # a short name (then: ao start / ao send "..." / ao stop)
 ```
+
+Optional feature (not installed by default): `/codex-delegate` — a mode in which Claude Code routes reviews, investigation and implementation with a settled spec to the Codex CLI. Use it when you pay for both Claude and OpenAI and want to save Claude usage. It needs OpenAI's official plugin [codex-plugin-cc](https://github.com/openai/codex-plugin-cc) and a Codex login. Install it with `bash setup.sh <dir> --with codex-delegate` (`--upgrade --with codex-delegate` for an installed project)
+
+```text
+/codex-delegate on          # route reviews, investigation and implementation (stays on in later sessions)
+/codex-delegate on review   # route reviews and investigation only
+/codex-delegate status      # mode, setup, runs in the last 7 days
+/codex-delegate off         # turn it off
+```
+
+While it is on, code is sent to OpenAI, and the `.env` read denial does not apply to Codex (see "Where Codex does not give the same guarantee" in `.agents/guardrails.md`)
 
 ---
 

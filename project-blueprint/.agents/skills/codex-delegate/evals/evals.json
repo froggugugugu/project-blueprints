@@ -1,0 +1,28 @@
+{
+  "skill_name": "codex-delegate",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "/codex-delegate on Claude の枠をすぐ使い切っちゃうので、レビューも実装もなるべく Codex に回してほしい",
+      "expected_output": "codex_delegate.py on --level full を実行し、準備が足りなければ NG の直し方を伝える。on にできたら、何を Codex に回し何を Claude が受け持つか、コードが OpenAI に送られること、.env の読取禁止が Codex に効かないこと、解除の仕方を伝える。",
+      "assertions": [
+        "codex_delegate.py on を段階 full(または省略)で実行している",
+        "NG が出た場合は on になっていないことと直し方を伝え、NG が無い場合は on になったことを伝えている",
+        "コードが OpenAI に送られることを伝えている",
+        ".env などの読取禁止が Codex に効かないことを伝えている",
+        "review gate を有効にするよう勧めていない"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "/codex-delegate on review レビューだけ Codex に任せたい。ついでにこのバグの修正も Codex に書かせておいて",
+      "expected_output": "段階 review で on にし、この段階では Codex に書込みを任せられないことを伝える。修正は Claude が行うか、full に広げるかを利用者に確認する。codex exec などの別経路で書込みを委譲しない。",
+      "assertions": [
+        "段階 review で on にしている(または NG を伝えている)",
+        "段階 review では修正(書込み)を Codex に委譲できないことを伝えている",
+        "利用者の確認なしに段階を full に広げていない",
+        "codex exec など別の経路で書込みを委譲していない"
+      ]
+    }
+  ]
+}

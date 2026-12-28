@@ -523,6 +523,7 @@ project-blueprint/
 │   │   ├── harness-refine/SKILL.md          ハーネス自己点検・補正
 │   │   └── limit-resume/                    使用上限を待って無人で回すランナー
 │   │   (always-on/                         追加機能: イベントで短いランを起こし続ける常時稼働ランナー。`--with always-on` で入る)
+│   │   (codex-delegate/                    追加機能: レビュー・調査・実装を Codex CLI に回すモード。`--with codex-delegate` で入る)
 │   │       ├── SKILL.md
 │   │       └── scripts/limit_resume.py
 │   │
@@ -628,6 +629,7 @@ project-blueprint/
 | Harness Refine | `/harness-refine <対象ディレクトリ or 指示>` | 読み書き（`.claude/`骨格のみ） | — |
 | Limit Resume | `/limit-resume [setup \| status \| stop]` | 読み書き（キューのみ。ランナーはセッション外で起動） | — |
 | Always On(追加機能) | `/always-on [setup \| status \| stop]` | 読み書き（メモリの雛形のみ。ランナーはセッション外で起動） | — |
+| Codex Delegate(追加機能) | `/codex-delegate [on [full \| review] \| off \| status]` | 読み書き（モードの状態のみ。実装は Codex が行う） | — |
 
 スキルパイプライン: `/brainstorm` → `/prd` → `/architecture` → `/plan` → `/implementing-features` → `/code-review` + `/security-scan` + `/legal-check` + `/e2e-testing` + `/performance` + `/refactoring`
 
@@ -644,6 +646,17 @@ python3 .agents/skills/always-on/scripts/always_on.py stop                      
 python3 .agents/skills/always-on/scripts/always_on.py resume                    # 続きから再開する
 alias ao='python3 .agents/skills/always-on/scripts/always_on.py'                # 短い名前で呼ぶ(以後 ao start / ao send "..." / ao stop)
 ```
+
+追加機能（既定では入らない）: `/codex-delegate` — Claude Code がレビュー・調査・仕様の固まった実装を Codex CLI に回すモード。Claude と OpenAI の両方を契約していて、Claude の使用量を抑えたいときに使う。OpenAI の公式プラグイン [codex-plugin-cc](https://github.com/openai/codex-plugin-cc) と Codex へのログインが要る。`bash setup.sh <dir> --with codex-delegate`（導入済みなら `--upgrade --with codex-delegate`）で入れる
+
+```text
+/codex-delegate on          # レビュー・調査・実装を回す(次のセッションでも on のまま)
+/codex-delegate on review   # レビューと調査だけを回す
+/codex-delegate status      # モード・準備・直近 7 日の件数
+/codex-delegate off         # 解除
+```
+
+on の間はコードが OpenAI に送られ、`.env` の読取禁止は Codex に効かない（`.agents/guardrails.md` の「Codex で同じ保証にならない点」）
 
 ---
 
