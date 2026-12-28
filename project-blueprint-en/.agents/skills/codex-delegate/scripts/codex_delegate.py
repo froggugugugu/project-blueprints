@@ -13,6 +13,7 @@ on にしている間だけ、Claude がここを通して同じ処理を起こ�
   python3 D run review [--base main]
   python3 D run adversarial-review [--base main] [観点]
   python3 D run task [--write] [--resume] [--model M] [--effort E] "<依頼>"   # /codex:rescue に相当
+  python3 D recover [--force]          # 途中で止まった書込みタスクを確認して片付ける
   python3 D run transfer | jobs | result [id] | cancel [id]
 
 標準ライブラリだけで動く(Python 3.9 以上)。日英ミラーで同一のファイル。
@@ -70,7 +71,6 @@ ROOT = project_dir()
 STATE = ROOT / "testreport" / "codex-delegate"
 STATE_FILE = STATE / "state.json"
 RUNS = STATE / "runs.jsonl"
-PENDING = STATE / "pending.json"   # 書込みタスクの開始前の状態。比較まで終えたら消す
 
 
 def is_ja() -> bool:
@@ -141,6 +141,11 @@ def rules(lv: str) -> str:
 # ── プラグインの場所と準備状況 ───────────────────────────────
 def claude_home() -> Path:
     return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def pending_file() -> Path:
+    """書込みタスクの開始前の状態。Codex が書き換えられないよう、作業ツリーの外(~/.claude/codex-delegate/)に置く。"""
+    return claude_home() / "codex-delegate" / (hashlib.sha256(str(ROOT).encode()).hexdigest()[:16] + ".json")
 
 
 def find_companion() -> Path | None:
@@ -241,40 +246,165 @@ def changed(before: dict[str, str], after: dict[str, str]) -> list[str]:
     return sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
 
 
+def show(names: list[str]) -> None:
+    """ファイル名は Codex が決められるので、改行などで指示を紛れ込ませないよう引用符つきで出す。"""
+    for n in names[:50]:
+        print("  " + json.dumps(n[:200], ensure_ascii=not n.isprintable()))
+    if len(names) > 50:
+        print(t(f"  ほか {len(names) - 50} 件", f"  and {len(names) - 50} more"))
+
+
 def print_touched(touched: list[str]) -> None:
     print("\n" + t("[codex-delegate] 警告: 委譲中に保護対象が変わりました。自動では戻していません。内容を利用者に示し、判断を仰ぐこと:",
                    "[codex-delegate] WARNING: protected files changed during the run. Nothing was reverted. Show the user and let them decide:"))
-    for f in touched:
-        print(f"  {f}")
+    show(touched)
 
 
-def pid_alive(pid: object) -> bool:
-    if not isinstance(pid, int) or pid <= 0:
-        return False
+def processes() -> dict[int, tuple[int, str, str]]:
+    """pid → (親 pid, 開始時刻, コマンド)。取得できなければ空。"""
     try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True
-    return True
+        r = subprocess.run(["ps", "-axo", "pid=,ppid=,lstart=,command="], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                           errors="replace", timeout=10, env={**os.environ, "LC_ALL": "C"})
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    table = {}
+    for line in r.stdout.splitlines():
+        a = line.split(None, 7)   # lstart は「Mon Dec 28 19:37:48 2026」の 5 語
+        if len(a) == 8 and a[0].isdigit() and a[1].isdigit():
+            table[int(a[0])] = (int(a[1]), " ".join(a[2:7]), a[7])
+    return table
 
 
-def leftover() -> tuple[bool, list[str]]:
-    """前の書込みタスクの残り。(まだ走っている, 中断したあと変わっている保護対象)。"""
-    if not PENDING.exists():
-        return False, []
+def started_at(pid: object) -> str:
+    """プロセスの開始時刻。無ければ空。pid が使い回されても別物と分かるように、pid と組で比べる。"""
+    return processes().get(pid, (0, "", ""))[1] if isinstance(pid, int) else ""
+
+
+def broker_pid() -> int:
+    """このリポジトリ用の broker(プラグインの常駐プロセス)の pid。無ければ 0。置き場所はプラグインの state.mjs と同じ計算。"""
+    data = companion_env().get("CLAUDE_PLUGIN_DATA")
+    if not data:
+        return 0
     try:
-        data = json.loads(PENDING.read_text(encoding="utf-8"))
-        pid, before = data["pid"], data["protected"]
+        top = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--show-toplevel"], stdin=subprocess.DEVNULL,
+                             capture_output=True, text=True, timeout=20)
+        root = os.path.realpath(top.stdout.strip() if top.returncode == 0 else ROOT)
+        key = hashlib.sha256(root.encode()).hexdigest()[:16]
+        for p in (Path(data) / "state").glob(f"*-{key}/broker.json"):
+            pid = json.loads(p.read_text(encoding="utf-8")).get("pid")
+            return pid if isinstance(pid, int) else 0
+    except (OSError, ValueError, AttributeError, subprocess.TimeoutExpired):
+        pass
+    return 0
+
+
+def codex_children(roots: list[int]) -> dict[int, str]:
+    """roots の子孫のうち、Codex が起動したコマンド(pid → 開始時刻)。app-server 自体は含めない。"""
+    table = processes()
+    found: dict[int, str] = {}
+    todo = [r for r in roots if r]
+    while todo:
+        parent = todo.pop()
+        for pid, (ppid, start, cmd) in table.items():
+            if ppid == parent and pid not in found:
+                todo.append(pid)
+                found[pid] = "" if "codex" in cmd and "app-server" in cmd else start
+    return {p: st for p, st in found.items() if st}
+
+
+def save_pending(data: dict, create: bool = False) -> None:
+    path = pending_file()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if create:   # 同時に 2 本始まっても、片方だけが作れる
+        with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        return
+    tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def leftover() -> tuple[str, dict, list[str]]:
+    """終わっていない書込みタスク。(none / running / interrupted / broken, 記録, 変わっている保護対象)。"""
+    path = pending_file()
+    if not path.exists():
+        return "none", {}, []
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        before = data["protected"]
         if not isinstance(before, dict):
             raise ValueError
     except (OSError, ValueError, KeyError, TypeError):
-        # 読めない記録を「変化なし」と扱わない
-        return False, [t("(開始前の記録が壊れていて比べられません)", "(the baseline is unreadable, so nothing could be compared)")]
-    if pid_alive(pid):
-        return True, []
-    return False, changed(before, protected_snapshot())
+        return "broken", {}, []
+    alive = bool(data.get("start")) and started_at(data.get("pid")) == data["start"]
+    return ("running" if alive else "interrupted"), data, changed(before, protected_snapshot())
+
+
+def report_leftover() -> str:
+    state, _, touched = leftover()
+    if state == "running":
+        print(t("[codex-delegate] 書込みタスクが走っています。", "[codex-delegate] A write task is running."))
+    elif state == "interrupted":
+        print(t("[codex-delegate] 前の書込みタスクが途中で止まっています。確認して片付ける: ",
+                "[codex-delegate] The previous write task was interrupted. Check and clear it with: ") + f"python3 {SELF} recover")
+    elif state == "broken":
+        print(t("[codex-delegate] 開始前の記録が壊れていて、保護対象を比べられません。git diff で確かめ、利用者が片付ける: ",
+                "[codex-delegate] The baseline is unreadable, so protected files cannot be compared. Check with git diff; the user clears it with: ")
+              + f"python3 {SELF} recover --force")
+    if touched:
+        print_touched(touched)
+    return state
+
+
+def stop_codex(companion: Path, data: dict) -> bool:
+    """書込みタスクの Codex を止める。何も残っていないと確かめられたときだけ True。
+
+    Codex 本体は broker の中で動くので、companion を止めても編集は続く。プラグインの cancel で本体の応答は止まるが、
+    本体が起動したシェルコマンドは残って書込を続ける(codex-cli 0.180.0 で実測)。そのため、cancel のあとに
+    このタスクの間に増えた子孫プロセスも止める。broker は一度に 1 つの作業しか受けないので、ほかの作業のものは混ざらない。
+    """
+    pid = data.get("companion")
+    if not isinstance(pid, int) or data.get("unconfirmed"):
+        return False
+    env = {**companion_env(), "CODEX_COMPANION_SESSION_ID": str(data.get("session") or "")}
+
+    def ask(*args: str) -> dict:
+        r = subprocess.run(["node", str(companion), *args, "--json"], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=30)
+        if r.returncode != 0:
+            raise ValueError(r.stderr[-300:])
+        return json.loads(r.stdout)
+
+    try:
+        known = {(int(p), st) for p, st in data["known"]}
+        alive = started_at(pid) == data.get("companion_start") != ""
+        jobs = [j for j in ask("status")["running"] if j.get("pid") == pid]
+        if not jobs:
+            # ジョブは Codex を呼ぶ前に記録される。走っている記録が無く companion も居なければ、始まる前か終わったあと
+            return not alive
+        # companion が先に消えていると、その子だったコマンドを辿れない
+        roots = [pid, broker_pid()]
+        left = {(p, st) for p, st in codex_children(roots).items()} - known
+        if not all(ask("cancel", str(j["id"])).get("turnInterrupted") is True for j in jobs):
+            return False
+        for sig in (signal.SIGTERM, signal.SIGKILL, signal.SIGKILL):
+            left |= {(p, st) for p, st in codex_children([broker_pid()]).items()} - known
+            table = processes()
+            if not table:
+                return False
+            left = {(p, st) for p, st in left if table.get(p, (0, "", ""))[1] == st}
+            if not left:
+                return alive
+            for p, _ in left:
+                try:
+                    os.kill(p, sig)
+                except OSError:
+                    pass
+            time.sleep(1)
+        table = processes()
+        return alive and bool(table) and not any(table.get(p, (0, "", ""))[1] == st for p, st in left)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired):
+        return False
 
 
 class Interrupted(Exception):
@@ -287,37 +417,54 @@ def _raise_interrupted(signum, _frame):
     raise Interrupted(signum)
 
 
-def call_companion(cmd: list[str]) -> tuple[int, bool]:
-    """(終了コード, 中断されたか)。止められても呼び出し元が比較まで進めるように、シグナルを受け止める。"""
-    signals = [getattr(signal, n) for n in ("SIGTERM", "SIGINT", "SIGHUP") if hasattr(signal, n)]
+def kill_group(proc: subprocess.Popen) -> None:
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.killpg(proc.pid, sig)
+        except OSError:
+            pass
+        try:
+            proc.wait(timeout=5)
+            return
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def call_write(companion: Path, cmd: list[str], data: dict) -> tuple[int, bool]:
+    """書込みタスクを呼ぶ。(終了コード, Codex が止まっていると確かめられたか)。
+
+    止められても比較まで進めるようにシグナルを受け止める。後始末の間は二度目のシグナルを無視する。
+    """
+    signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
     old = {s: signal.signal(s, _raise_interrupted) for s in signals}
     proc = None
     try:
-        proc = subprocess.Popen(cmd, cwd=ROOT, env=companion_env(), stdin=subprocess.DEVNULL)
-        return proc.wait(), False
+        proc = subprocess.Popen(cmd, cwd=ROOT, env=companion_env(), stdin=subprocess.DEVNULL, start_new_session=True)
+        data.update(companion=proc.pid, companion_start=started_at(proc.pid))
+        save_pending(data)
+        code, stopped = proc.wait(), True
+        if code < 0:   # companion だけが外から止められた。Codex 本体は残りうる
+            stopped = stop_codex(companion, data)
+        return code, stopped
     except Interrupted as e:
         for s in signals:
-            signal.signal(s, signal.SIG_IGN)   # 後始末と比較を二度目のシグナルで抜けさせない
+            signal.signal(s, signal.SIG_IGN)
+        stopped = proc is None or stop_codex(companion, data)
         if proc is not None:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-        return 128 + e.signum, True
+            kill_group(proc)
+        return 128 + e.signum, stopped
     finally:
-        if proc is None or proc.returncode is not None:
-            for s, h in old.items():
-                signal.signal(s, h)
+        for s, h in old.items():
+            signal.signal(s, h)
 
 
 def prompt_from_file(name: str) -> str | None:
     """依頼文のファイル。中身は OpenAI に送られるので、決まった場所の、秘密情報でない名前だけを読む(リンクは辿った先で判定)。"""
     path = Path(name).resolve()
     for d in PROMPT_DIRS:
-        base = (ROOT / d).resolve()
-        if base in path.parents and not any(SECRET_NAME.match(x) for x in path.relative_to(base).parts):
+        base = ROOT / d
+        # 許可した場所そのものがリンクなら、外を読ませる抜け道になるので使わない
+        if base.resolve() == base and base in path.parents and not any(SECRET_NAME.match(x) for x in path.relative_to(ROOT).parts):
             return path.read_text(encoding="utf-8").strip()
     return None
 
@@ -430,27 +577,27 @@ def cmd_run(a: argparse.Namespace) -> int:
         if getattr(a, "id", None):
             args.append(a.id)
 
-    if write:
-        running, touched = leftover()
-        if running:
-            print(t("別の書込みタスクが走っています。終わってから実行すること。走っていないのに出るときは消す: ",
-                    "Another write task is running; wait for it. If none is running, delete: ") + str(PENDING), file=sys.stderr)
-            return EXIT_REFUSED
-        PENDING.unlink(missing_ok=True)
-        if touched:
-            print(t("前回の書込みタスクは途中で止まっています。今回は起動していません。",
-                    "The previous write task was interrupted. Nothing was started this time."))
-            print_touched(touched)
-            return EXIT_PROTECTED
+    if write and leftover()[0] != "none":
+        # 記録を消すのは、正常に終わったときと recover だけ
+        return EXIT_REFUSED if report_leftover() == "running" else EXIT_PROTECTED
     before_protected = protected_snapshot() if write else {}
     before_tree = worktree_snapshot() if write else {}
+    pending = {"pid": os.getpid(), "start": started_at(os.getpid()), "protected": before_protected,
+               "session": os.environ.get("CODEX_COMPANION_SESSION_ID", ""),
+               "known": sorted(codex_children([broker_pid()]).items()) if write else []}
     if write:
-        # 強制終了(SIGKILL)でも次の実行と SessionStart が比べられるように、開始前の状態を残す。
-        # Codex が書ける場所なので、通常の比較には手元の before_protected を使う
-        STATE.mkdir(parents=True, exist_ok=True)
-        PENDING.write_text(json.dumps({"pid": os.getpid(), "protected": before_protected}), encoding="utf-8")
+        try:
+            save_pending(pending, create=True)
+        except OSError as e:
+            print(t("開始前の状態を記録できないため、起動しませんでした: ", "Not started, because the baseline could not be saved: ") + str(e),
+                  file=sys.stderr)
+            return 1
     started = time.time()
-    code, interrupted = call_companion(["node", str(companion), *args])
+    cmd = ["node", str(companion), *args]
+    if write:
+        code, stopped = call_write(companion, cmd, pending)
+    else:
+        code, stopped = subprocess.call(cmd, cwd=ROOT, env=companion_env(), stdin=subprocess.DEVNULL), True
     if a.kind in ("review", "adversarial-review", "task", "transfer"):
         log_run(a.kind, write, time.time() - started, code)
     if not write:
@@ -460,20 +607,47 @@ def cmd_run(a: argparse.Namespace) -> int:
     files = changed(before_tree, worktree_snapshot())
     if files:
         print("\n" + t("[codex-delegate] この間に変わったファイル:", "[codex-delegate] Files changed during the run:"))
-        for f in files[:50]:
-            print(f"  {f}")
-        if len(files) > 50:
-            print(t(f"  ほか {len(files) - 50} 件", f"  and {len(files) - 50} more"))
+        show(files)
         if any(not NON_SOURCE.search(f) for f in files):
             mark_edit()
         print(t("差分を読み、検証コマンドを実行してから完了にすること。", "Read the diff and run the verification command before calling it done."))
     touched = changed(before_protected, protected_snapshot())
-    if not interrupted:
-        PENDING.unlink(missing_ok=True)   # 中断時は Codex 側がまだ動いていることがあるので残し、次回もう一度比べる
+    if stopped:
+        pending_file().unlink(missing_ok=True)
+    else:
+        save_pending({**pending, "unconfirmed": True})
+        print(t("[codex-delegate] Codex が止まったことを確かめられません。まだ編集している可能性があります。/codex:status で確かめること。",
+                "[codex-delegate] Could not confirm that Codex stopped; it may still be editing. Check /codex:status."))
     if touched:
         print_touched(touched)
         return EXIT_PROTECTED
     return code
+
+
+def cmd_recover(a: argparse.Namespace) -> int:
+    """途中で止まった書込みタスクを片付ける。Codex を止め、保護対象を比べてから記録を消す。"""
+    state, data, _ = leftover()
+    if state == "none":
+        print(t("途中で止まった書込みタスクはありません。", "There is no interrupted write task."))
+        return 0
+    if state == "running":
+        report_leftover()
+        return EXIT_REFUSED
+    companion = find_companion()
+    stopped = state != "broken" and companion is not None and stop_codex(companion, data)
+    touched = leftover()[2]   # 止めたあとに比べる
+    if stopped or a.force:
+        pending_file().unlink(missing_ok=True)
+        print(t("片付けました。書込みタスクを再び使えます。", "Cleared. Write tasks are available again."))
+    else:
+        if state != "broken":
+            save_pending({**data, "unconfirmed": True})
+        print(t("Codex が止まったことを確かめられないため、記録を残しました。利用者が Claude Code を終了して Codex が動いていないことを確かめてから: ",
+                "Kept the record, because Codex could not be confirmed stopped. The user should quit Claude Code, make sure Codex is not running, then: ")
+              + f"python3 {SELF} recover --force")
+    if touched:
+        print_touched(touched)
+    return EXIT_PROTECTED if touched or not (stopped or a.force) else 0
 
 
 # ── モードの切り替え ─────────────────────────────────────────
@@ -527,9 +701,7 @@ def cmd_status(_: argparse.Namespace) -> int:
     counts = recent_runs()
     print(t("直近 7 日の委譲: ", "Delegated in the last 7 days: ")
           + (", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "0"))
-    touched = leftover()[1]
-    if touched:
-        print_touched(touched)
+    report_leftover()
     return 0 if not problems else 1
 
 
@@ -538,9 +710,7 @@ def cmd_context(_: argparse.Namespace) -> int:
     lv = level()
     if lv:
         print(rules(lv))
-    touched = leftover()[1]
-    if touched:
-        print_touched(touched)
+    report_leftover()
     return 0
 
 
@@ -553,6 +723,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("off", help=t("off にする", "turn off")).set_defaults(func=cmd_off)
     sub.add_parser("status", help=t("状態を見る", "show the state")).set_defaults(func=cmd_status)
     sub.add_parser("context", help=t("方針を出力する(フック用)", "print the rules (for the hook)")).set_defaults(func=cmd_context)
+
+    rec = sub.add_parser("recover", help=t("途中で止まった書込みタスクを片付ける", "clear an interrupted write task"))
+    rec.add_argument("--force", action="store_true")
+    rec.set_defaults(func=cmd_recover)
 
     run = sub.add_parser("run", help=t("Codex を呼ぶ", "call Codex"))
     run.set_defaults(func=cmd_run)

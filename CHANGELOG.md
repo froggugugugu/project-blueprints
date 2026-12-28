@@ -16,7 +16,7 @@ All notable changes to this project will be documented in this file.
   呼び出しは OpenAI の公式プラグイン codex-plugin-cc の companion スクリプトを使う。プラグインの `/codex:review` などは `disable-model-invocation` で Claude から起動できないため、
   `codex_delegate.py` が代わりに呼ぶ。ジョブの記録はプラグインと共有する。
   プラグインは `sandbox` を明示するので権限プロファイル `blueprint` が外れる(codex-cli 0.180.0 で実測。`.env` の読取禁止が効かず、`.claude/settings.json` に書ける)。
-  書込みタスクの前後で保護対象を比べ、変わっていれば終了コード 3 で知らせる(途中で止められた場合も、次の実行と SessionStart で比べる)。`--prompt-file` は `testreport/codex-delegate/` と `output/` の配下だけを読む。残る差は `guardrails.md` に記載。
+  書込みタスクの前後で保護対象を比べ、変わっていれば終了コード 3 で知らせる(途中で止められたときはプラグインの `cancel` で Codex 本体を、続けて本体が起動したシェルコマンドを止めてから比べる(`cancel` だけではコマンドが書込を続けることを実測)。止まったと確かめられなければ記録を `~/.claude/codex-delegate/` に残し、`recover` で片付けるまで次の書込みを断る)。`--prompt-file` は `testreport/codex-delegate/` と `output/` の配下だけを読む。残る差は `guardrails.md` に記載。
 - **`verify-gate.sh` が Codex の編集を扱うようにした(JP/EN)**: `codex_delegate.py` が Codex の編集を記録し、検証なしの完了を検知できる。Codex への依頼文に `npm test` などとあっても検証済みとみなさない。
 - **`scripts/test_codex_delegate.py` / `validate-harness.sh --codex-delegate`**: 偽の `node` / `codex` / プラグインで、切り替え・起動の拒否・引数の受け渡し・保護対象の検知・検証ゲートへの記録を確かめる。CI にステップを追加。
 - **`/always-on` skill(追加機能・JP/EN)**: イベントを受けて短いランを起こし続ける常時稼働ランナーを足した。既定では入らず、`setup.sh <dir> --with always-on`

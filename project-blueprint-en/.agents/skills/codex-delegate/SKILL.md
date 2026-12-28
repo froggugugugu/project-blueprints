@@ -57,7 +57,7 @@ Job records are shared, so a job started either way shows up in both.
 | ---- | ------- | --------- |
 | 0 | Done | Review: judge each finding. Write task: read the diff and run the verification command |
 | 2 | The mode is off, `--write` was used at level `review`, another write task is running, or `--prompt-file` is outside the allowed directories | Do not call Codex another way; Claude does the work or asks the user |
-| 3 | Protected files (`.claude/`, `.agents/`, `AGENTS.md` and so on) changed during the run, or since a previous write task that was interrupted | Show the files and ask the user whether to keep or restore them |
+| 3 | Protected files (`.claude/`, `.agents/`, `AGENTS.md` and so on) changed during the run, or a previous write task was interrupted | Show the files and ask the user whether to keep or restore them. For an interrupted task, run `python3 $D recover` to stop Codex and clear it (the user runs `--force`) |
 | Other | Codex failed (usage limit, not logged in and so on) | Report the output and continue with Claude |
 
 ## Cautions
@@ -66,6 +66,7 @@ Job records are shared, so a job started either way shows up in both.
 2. **The `.env` read denial does not apply to Codex here**. The plugin starts Codex with an explicit sandbox, which drops the permission profile in
    `.codex/config.toml` (measured with codex-cli 0.180.0). The request text forbids reading it, but nothing enforces that. Keep real secrets out of the working tree
 3. Write tasks run without confirmation (the plugin sets approvals to `never`). The sandbox still blocks the network and writes outside the working tree
-4. Running jobs stop when the Claude Code session ends
+4. Running jobs stop when the Claude Code session ends. To stop a write task midway, stop the Bash call that started it.
+   `/codex:cancel` and `run cancel` only stop Codex's turn; shell commands it already started keep running (measured with codex-cli 0.180.0)
 5. This mode leaves the plugin's review gate (`/codex:setup --enable-review-gate`) off: it runs Codex after every response and drains the limits quickly
 6. The `minimal` profile has no SessionStart hook. Run `/codex-delegate on` in each session
