@@ -67,6 +67,6 @@ Job records are shared, so a job started either way shows up in both.
    `.codex/config.toml` (measured with codex-cli 0.180.0). The request text forbids reading it, but nothing enforces that. Keep real secrets out of the working tree
 3. Write tasks run without confirmation (the plugin sets approvals to `never`). The sandbox still blocks the network and writes outside the working tree
 4. Running jobs stop when the Claude Code session ends. To stop a write task midway, stop the Bash call that started it.
-   `/codex:cancel` and `run cancel` only stop Codex's turn; shell commands it already started keep running (measured with codex-cli 0.180.0)
+   `/codex:cancel` and `run cancel` only stop Codex's turn; shell commands it already started keep running (measured with codex-cli 0.180.0). For a write task, the script that started it cleans them up
 5. This mode leaves the plugin's review gate (`/codex:setup --enable-review-gate`) off: it runs Codex after every response and drains the limits quickly
 6. The `minimal` profile has no SessionStart hook. Run `/codex-delegate on` in each session

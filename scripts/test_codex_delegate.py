@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -223,6 +224,35 @@ class Run(Base):
         time.sleep(0.5)
         self.assertEqual((self.root / "src/tick.txt").stat().st_size, size)   # 起動済みのコマンドも止まっている
         self.assertEqual(self.cli("run", "task", "--write", "next")[0], 0)
+
+    def test_cancel_from_outside_still_stops_commands(self):
+        """利用者が /codex:cancel を打った場合。ジョブの記録は消えるが、broker の下のコマンドは残る。"""
+        self.cli("on")
+        # 偽の broker: タスクが始まったら、app-server を名乗る引数つきのコマンドを起動する
+        body = ("import os, subprocess, sys, time\n"
+                "while not os.path.exists(sys.argv[1]): time.sleep(0.05)\n"
+                "time.sleep(0.5)\n"
+                "subprocess.Popen([sys.executable, '-c', \"import time\\nfor i in range(150): open('src/b.txt','a').write('x'); time.sleep(0.1)\","
+                " 'codex', 'app-server'], start_new_session=True)\n"
+                "time.sleep(60)\n")
+        broker = subprocess.Popen([sys.executable, "-c", body, str(self.tmp / "job.json")], cwd=self.root)
+        self.addCleanup(broker.wait)
+        self.addCleanup(broker.kill)
+        key = hashlib.sha256(os.path.realpath(self.root).encode()).hexdigest()[:16]
+        d = self.home / "plugins/data/codex-openai-codex/state" / f"proj-{key}"
+        d.mkdir(parents=True)
+        (d / "broker.json").write_text(json.dumps({"pid": broker.pid}))
+        p = self.start_hanging()
+        for _ in range(50):
+            if (self.root / "src/b.txt").exists():
+                break
+            time.sleep(0.1)
+        subprocess.run(["node", "x", "cancel", "task-1", "--json"], env=self.env, check=True, capture_output=True)
+        self.assertEqual(p.wait(timeout=20), 3)
+        size = (self.root / "src/b.txt").stat().st_size
+        time.sleep(0.5)
+        self.assertEqual((self.root / "src/b.txt").stat().st_size, size)
+        self.assertIsNone(broker.poll())   # broker 自体は止めない
 
     def test_unconfirmed_stop_keeps_baseline(self):
         self.cli("on")

@@ -67,6 +67,6 @@ Codex から `$codex-delegate` で呼ばれたときは、Claude Code 用のモ�
    (codex-cli 0.180.0 で実測)。依頼文で禁じているが、強制ではない。本物の秘密情報は作業ツリーに置かない
 3. 書込みタスクは確認なしで進む(プラグインが承認を `never` にする)。サンドボックスでネットワークと作業ツリーの外への書込は止まる
 4. 走っているジョブは Claude Code のセッションが終わると止まる。途中で止めるときは、書込みタスクを起動した Bash を止める。
-   `/codex:cancel` や `run cancel` は Codex の応答を止めるだけで、起動済みのシェルコマンドは動き続ける(codex-cli 0.180.0 で実測)
+   `/codex:cancel` や `run cancel` は Codex の応答を止めるだけで、起動済みのシェルコマンドは動き続ける(codex-cli 0.180.0 で実測)。書込みタスクなら、起動した側が後始末をする
 5. プラグインの review gate(`/codex:setup --enable-review-gate`)は、応答のたびに Codex が走って枠を早く使うため、このモードでは有効にしない
 6. `minimal` プロファイルには SessionStart フックが無い。セッションごとに `/codex-delegate on` を実行する

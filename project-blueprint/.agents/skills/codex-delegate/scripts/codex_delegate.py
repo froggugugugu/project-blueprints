@@ -298,17 +298,29 @@ def broker_pid() -> int:
     return 0
 
 
+def is_app_server(cmd: str) -> bool:
+    """`codex app-server`(node 経由も含む)だけに一致する。文字列を含むだけのコマンドを見逃さないよう、並びまで見る。"""
+    a = cmd.split()
+    return len(a) in (2, 3) and a[-1] == "app-server" and os.path.basename(a[-2]) in ("codex", "codex.js") \
+        and (len(a) == 2 or os.path.basename(a[0]) == "node")
+
+
 def codex_children(roots: list[int]) -> dict[int, str]:
     """roots の子孫のうち、Codex が起動したコマンド(pid → 開始時刻)。app-server 自体は含めない。"""
     table = processes()
     found: dict[int, str] = {}
     todo = [r for r in roots if r]
+    infra = set(todo)   # app-server とみなすのは、broker / companion から直に続くものだけ
     while todo:
         parent = todo.pop()
         for pid, (ppid, start, cmd) in table.items():
             if ppid == parent and pid not in found:
                 todo.append(pid)
-                found[pid] = "" if "codex" in cmd and "app-server" in cmd else start
+                if parent in infra and is_app_server(cmd):
+                    infra.add(pid)
+                    found[pid] = ""
+                else:
+                    found[pid] = start
     return {p: st for p, st in found.items() if st}
 
 
@@ -379,11 +391,10 @@ def stop_codex(companion: Path, data: dict) -> bool:
         known = {(int(p), st) for p, st in data["known"]}
         alive = started_at(pid) == data.get("companion_start") != ""
         jobs = [j for j in ask("status")["running"] if j.get("pid") == pid]
-        if not jobs:
-            # ジョブは Codex を呼ぶ前に記録される。走っている記録が無く companion も居なければ、始まる前か終わったあと
-            return not alive
-        # companion が先に消えていると、その子だったコマンドを辿れない
-        roots = [pid, broker_pid()]
+        # 走っているジョブが無くても、/codex:cancel のあとや異常終了ではコマンドが残りうるので、子孫は必ず調べる。
+        # 辿る起点(companion か broker)がどちらも無ければ、残っていないとは言えない
+        roots = [pid if alive else 0, broker_pid()]
+        traceable = alive or (not jobs and bool(started_at(roots[1])))
         left = {(p, st) for p, st in codex_children(roots).items()} - known
         if not all(ask("cancel", str(j["id"])).get("turnInterrupted") is True for j in jobs):
             return False
@@ -394,7 +405,7 @@ def stop_codex(companion: Path, data: dict) -> bool:
                 return False
             left = {(p, st) for p, st in left if table.get(p, (0, "", ""))[1] == st}
             if not left:
-                return alive
+                return traceable
             for p, _ in left:
                 try:
                     os.kill(p, sig)
@@ -402,7 +413,7 @@ def stop_codex(companion: Path, data: dict) -> bool:
                     pass
             time.sleep(1)
         table = processes()
-        return alive and bool(table) and not any(table.get(p, (0, "", ""))[1] == st for p, st in left)
+        return traceable and bool(table) and not any(table.get(p, (0, "", ""))[1] == st for p, st in left)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, subprocess.TimeoutExpired):
         return False
 
@@ -411,10 +422,6 @@ class Interrupted(Exception):
     def __init__(self, signum: int):
         super().__init__(signum)
         self.signum = signum
-
-
-def _raise_interrupted(signum, _frame):
-    raise Interrupted(signum)
 
 
 def kill_group(proc: subprocess.Popen) -> None:
@@ -436,15 +443,29 @@ def call_write(companion: Path, cmd: list[str], data: dict) -> tuple[int, bool]:
     止められても比較まで進めるようにシグナルを受け止める。後始末の間は二度目のシグナルを無視する。
     """
     signals = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
-    old = {s: signal.signal(s, _raise_interrupted) for s in signals}
     proc = None
+    ready = False
+    early: list[int] = []
+
+    def on_signal(signum, _frame):
+        # 起動の途中で抜けると pid を記録できないまま Codex が残る。記録し終えるまで待ってから中断する
+        if ready:
+            raise Interrupted(signum)
+        early.append(signum)
+
+    old = {s: signal.signal(s, on_signal) for s in signals}
     try:
         proc = subprocess.Popen(cmd, cwd=ROOT, env=companion_env(), stdin=subprocess.DEVNULL, start_new_session=True)
         data.update(companion=proc.pid, companion_start=started_at(proc.pid))
         save_pending(data)
+        ready = True
+        if early:
+            raise Interrupted(early[0])
         code, stopped = proc.wait(), True
-        if code < 0:   # companion だけが外から止められた。Codex 本体は残りうる
+        if code < 0:   # /codex:cancel などで companion が外から止められた。起動済みのコマンドは残りうる
             stopped = stop_codex(companion, data)
+        elif code:     # 失敗で終わった。Codex の応答は終わっているので、残ったコマンドの後始末だけをする
+            stop_codex(companion, data)
         return code, stopped
     except Interrupted as e:
         for s in signals:
