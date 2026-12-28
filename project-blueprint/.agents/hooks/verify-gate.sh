@@ -75,6 +75,8 @@ case "$MODE" in
             Bash)
                 CMD="$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null)"
                 [[ -z "$CMD" ]] && exit 0
+                # Codex への委譲は検証の実行ではない。依頼文に「npm test」とあるだけで検証済みにしない
+                [[ "$CMD" == *codex_delegate.py* ]] && exit 0
                 for pat in "${VERIFY_PATTERNS[@]}"; do
                     if printf '%s' "$CMD" | grep -qiE -- "$pat"; then
                         date +%s > "$VERIFY_MARK" 2>/dev/null

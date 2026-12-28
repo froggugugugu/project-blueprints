@@ -94,6 +94,7 @@ $plan 在庫の棚卸し機能の設計      # Codex
 
 補助スキル: `/ui-ux-design` `/hig-compliance` `/design-system-audit` `/adr` `/review-fix` `/harness-refine` `/limit-resume`。
 追加機能(既定では入らない。`setup.sh --with always-on`): `/always-on` — イベント(依頼・タイマー・要件メモ・PR のコメントや CI 失敗・PROGRESS.md)ごとに短いランを起こし続ける常時稼働ランナー。
+追加機能(既定では入らない。`setup.sh --with codex-delegate`): `/codex-delegate` — Claude Code がレビュー・調査・実装を OpenAI の公式プラグイン経由で Codex CLI に回すモード。
 `/harness-refine` はハーネス自身を自己診断して補強するメタスキル。
 
 ---

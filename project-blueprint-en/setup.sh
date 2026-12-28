@@ -34,8 +34,8 @@ usage() {
     if [[ "$MIRROR_LANG" == "en" ]]; then
         cat <<'EOF'
 Usage:
-  bash setup.sh <target-directory> [--agent claude|codex|both] [--profile minimal|standard|full] [--links auto|symlink|copy] [--with always-on]
-  bash setup.sh <target-directory> --upgrade [--dry-run] [--agent claude|codex|both] [--with always-on]
+  bash setup.sh <target-directory> [--agent claude|codex|both] [--profile minimal|standard|full] [--links auto|symlink|copy] [--with always-on,codex-delegate]
+  bash setup.sh <target-directory> --upgrade [--dry-run] [--agent claude|codex|both] [--with always-on,codex-delegate]
   bash setup.sh <target-directory> --relink
 
 Description:
@@ -65,6 +65,9 @@ Optional features (--with, none by default; works with every profile):
   always-on  the /always-on skill: a runner that stays up and starts short agent runs on events
              (requests, timers, requirement memos, PR comments / CI failures, PROGRESS.md).
              Also installs /limit-resume, whose runner it shares. Add it later with --upgrade --with always-on.
+  codex-delegate  the /codex-delegate skill: a mode in which Claude Code hands reviews, investigation and
+             implementation to the Codex CLI through OpenAI's plugin codex-plugin-cc (saves Claude usage).
+             Needs the Claude Code adapter (--agent claude | both; both also gives Codex its hooks and rules).
 
 Links (--links, defaults to auto):
   Claude Code reads skills from .claude/skills/ and rules from .claude/rules/, so setup.sh links those
@@ -93,8 +96,8 @@ EOF
     else
         cat <<'EOF'
 使い方:
-  bash setup.sh <ターゲットディレクトリ> [--agent claude|codex|both] [--profile minimal|standard|full] [--links auto|symlink|copy] [--with always-on]
-  bash setup.sh <ターゲットディレクトリ> --upgrade [--dry-run] [--agent claude|codex|both] [--with always-on]
+  bash setup.sh <ターゲットディレクトリ> [--agent claude|codex|both] [--profile minimal|standard|full] [--links auto|symlink|copy] [--with always-on,codex-delegate]
+  bash setup.sh <ターゲットディレクトリ> --upgrade [--dry-run] [--agent claude|codex|both] [--with always-on,codex-delegate]
   bash setup.sh <ターゲットディレクトリ> --relink
 
 説明:
@@ -124,6 +127,9 @@ EOF
   always-on  /always-on skill: 常駐してイベント(依頼・タイマー・要件メモ・PR のコメントや CI 失敗・PROGRESS.md)
              ごとに短いランを起こすランナー。ランナーを共有する /limit-resume も一緒に入る。
              あとから足すときは --upgrade --with always-on。
+  codex-delegate  /codex-delegate skill: Claude Code がレビュー・調査・実装を OpenAI の公式プラグイン codex-plugin-cc
+             経由で Codex CLI に回すモード(Claude の使用量を抑える)。Claude Code 用アダプタが要る
+             (--agent claude | both。both なら Codex 側のフックと rules も入る)。
 
 リンク(--links、省略時は auto):
   Claude Code は skill を .claude/skills/、ルールを .claude/rules/ から読むため、setup.sh が各項目を
@@ -157,7 +163,7 @@ PROFILE="full"   # デフォルトは full(剪定なし)
 AGENT=""         # 空 = 未指定(導入は both、--upgrade は manifest の値)
 LINKS=""         # 空 = 未指定(導入は auto、--upgrade は manifest の値)
 WITH=""          # 追加機能(カンマ区切り)。指定したときだけ入る。--upgrade は manifest の値に足す
-OPTIONAL_FEATURES="always-on"   # 既定では入れない skill(名前 = .agents/skills/<name>)
+OPTIONAL_FEATURES="always-on codex-delegate"   # 既定では入れない skill(名前 = .agents/skills/<name>)
 MODE="install"
 DRY_RUN=0
 TARGET_DIR=""
@@ -343,6 +349,13 @@ fi
 has_claude() { [[ "$AGENT" == "claude" || "$AGENT" == "both" ]]; }
 has_codex()  { [[ "$AGENT" == "codex"  || "$AGENT" == "both" ]]; }
 has_with()   { case ",$WITH," in *",$1,"*) return 0 ;; esac; return 1; }
+
+# codex-delegate は Claude Code から Codex を呼ぶ機能なので、Codex だけの導入では意味を持たない
+if has_with codex-delegate && ! has_claude; then
+    error "$(t "--with codex-delegate には Claude Code 用アダプタが要ります(--agent claude または both)" \
+               "--with codex-delegate needs the Claude Code adapter (--agent claude or both)")"
+    exit 1
+fi
 
 # ── プロファイル別 keep リスト ──────────────────────────────
 # "*" は「剪定しない(全部残す)」を意味するセンチネル。
@@ -916,6 +929,15 @@ if has_claude; then
     echo "  $STEP. $(t "Claude Code で動作確認" "Verify the setup in Claude Code")"
     echo "     cd $TARGET_DIR && claude"
     echo "     /plan $(t "プロジェクトの初期セットアップ状況を確認" "Review the initial project setup status")"
+    echo ""
+    STEP=$((STEP + 1))
+fi
+if has_with codex-delegate; then
+    echo "  $STEP. $(t "Codex 委譲モードを使う(プラグインの導入は初回だけ)" "Use the Codex delegation mode (install the plugin once)")"
+    echo "     /plugin marketplace add openai/codex-plugin-cc"
+    echo "     /plugin install codex@openai-codex"
+    echo "     /reload-plugins"
+    echo "     /codex-delegate on"
     echo ""
     STEP=$((STEP + 1))
 fi

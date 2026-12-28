@@ -474,6 +474,7 @@ Sonnet 主 + Opus advisor、Sonnet 主 + Fable advisor が代表的な組み合�
 | `/review-fix` | Complex | 指摘の意図を正しく汲む必要あり |
 | `/limit-resume` | Operational | キューの整形と起動準備(重い作業はランナーが回す各タスク側) |
 | `/always-on`(追加機能) | Operational | メモリの雛形と起動準備(重い作業はランナーが起こす各ラン側) |
+| `/codex-delegate`(追加機能) | Operational | モードの切り替え(重い作業は Codex 側の契約で動く) |
 
 ### 13.3 チーム × モデル推奨マッピング
 

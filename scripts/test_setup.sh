@@ -51,8 +51,8 @@ for MIRROR in project-blueprint project-blueprint-en; do
     expect_eq "install(full): manifest に settings.local.json を含めない" "" "$(manifest_hash "$T/full" .claude/settings.local.json)"
     expect_eq "install(full): manifest に docs/ を含めない" "" "$(awk '$1 !~ /^#/ && $2 ~ /^docs\// {print; exit}' "$T/full/.agents/blueprint-manifest.txt")"
     N_SKILLS="$(find "$T/full/.agents/skills" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ')"
-    # 追加機能(--with で入れる skill。いまは always-on の 1 本)は既定の導入に含まれない
-    expect_eq "install(full): skill 数がテンプレート(追加機能を除く)と一致" "$(( $(find "$SRC/.agents/skills" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ') - 1 ))" "$N_SKILLS"
+    # 追加機能(--with で入れる skill。いまは always-on と codex-delegate の 2 本)は既定の導入に含まれない
+    expect_eq "install(full): skill 数がテンプレート(追加機能を除く)と一致" "$(( $(find "$SRC/.agents/skills" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' ') - 2 ))" "$N_SKILLS"
     [[ -x "$T/full/.agents/scripts/harness-stats.sh" ]] && ok "install(full): scripts/*.sh に実行権限" || ng "install(full): scripts/*.sh に実行権限" "executable" "not executable"
 
     # ── 導入(minimal)─────────────────────────────────────────────
@@ -312,6 +312,18 @@ for MIRROR in project-blueprint project-blueprint-en; do
     expect_exists "upgrade(--with): あとから足せる" "$T/later/.agents/skills/always-on/scripts/always_on.py"
     expect_exists "upgrade(--with): リンクも張られる" "$T/later/.claude/skills/always-on/SKILL.md"
     expect_eq "upgrade(--with): manifest に記録" "always-on" "$(manifest_field "$T/later" with)"
+    # codex-delegate: Claude Code 用アダプタが要る。ほかの追加機能と併用できる
+    expect_missing "install(full): codex-delegate は既定では入らない" "$T/full/.agents/skills/codex-delegate"
+    OUT="$(bash "$SRC/setup.sh" "$T/cd" --with codex-delegate 2>&1)"
+    expect_contains "install(--with codex-delegate): プラグインの導入手順を示す" "/plugin install codex@openai-codex" "$OUT"
+    expect_exists "install(--with codex-delegate): Claude Code から見える" "$T/cd/.claude/skills/codex-delegate/SKILL.md"
+    expect_eq "install(--with codex-delegate): 初期状態は off(方針を出さない)" "" "$(cd "$T/cd" && env -u CLAUDE_PROJECT_DIR python3 -B .agents/skills/codex-delegate/scripts/codex_delegate.py context 2>&1)"
+    bash "$SRC/setup.sh" "$T/cdcodex" --agent codex --with codex-delegate >/dev/null 2>&1
+    expect_eq "install(codex + codex-delegate): exit 1" 1 "$?"
+    expect_missing "install(codex + codex-delegate): 何も配置しない" "$T/cdcodex/.agents"
+    bash "$SRC/setup.sh" "$T/ao" --upgrade --with codex-delegate >/dev/null 2>&1
+    expect_exists "upgrade(--with codex-delegate): あとから足せる" "$T/ao/.agents/skills/codex-delegate/SKILL.md"
+    expect_exists "upgrade(--with codex-delegate): 先に入れた always-on も残る" "$T/ao/.agents/skills/always-on/SKILL.md"
     bash "$SRC/setup.sh" "$T/badwith" --with nope >/dev/null 2>&1
     expect_eq "install(不正な --with): exit 1" 1 "$?"
     expect_missing "install(不正な --with): 何も配置しない" "$T/badwith/.agents"

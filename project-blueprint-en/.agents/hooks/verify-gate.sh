@@ -75,6 +75,8 @@ case "$MODE" in
             Bash)
                 CMD="$(printf '%s' "$INPUT" | jq -r '.tool_input.command // empty' 2>/dev/null)"
                 [[ -z "$CMD" ]] && exit 0
+                # Delegating to Codex is not a verification run: "npm test" inside the request text must not count as verified
+                [[ "$CMD" == *codex_delegate.py* ]] && exit 0
                 for pat in "${VERIFY_PATTERNS[@]}"; do
                     if printf '%s' "$CMD" | grep -qiE -- "$pat"; then
                         date +%s > "$VERIFY_MARK" 2>/dev/null

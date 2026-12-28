@@ -1,0 +1,466 @@
+#!/usr/bin/env python3
+"""codex_delegate.py — Claude Code の作業を Codex CLI に委譲するモードの切り替えと呼び出し口。
+
+OpenAI 公式プラグイン codex-plugin-cc(`codex@openai-codex`)の companion スクリプトを、決まった場所から呼ぶ。
+プラグインの `/codex:review` などは `disable-model-invocation` で、利用者が打たないと動かない。利用者がこのモードを
+on にしている間だけ、Claude がここを通して同じ処理を起こせるようにする。ジョブの記録はプラグインと共有するので、
+`/codex:status` `/codex:result` `/codex:cancel` でも同じものが見える。
+
+使い方(プロジェクトのルートで実行する。D = .agents/skills/codex-delegate/scripts/codex_delegate.py):
+  python3 D on [--level full|review]   # モードを on にする(既定 full)
+  python3 D off                        # off にする
+  python3 D status                     # モード・準備状況・直近 7 日の委譲件数
+  python3 D run review [--base main]
+  python3 D run adversarial-review [--base main] [観点]
+  python3 D run task [--write] [--resume] [--model M] [--effort E] "<依頼>"   # /codex:rescue に相当
+  python3 D run transfer | jobs | result [id] | cancel [id]
+
+標準ライブラリだけで動く(Python 3.9 以上)。日英ミラーで同一のファイル。
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+PLUGIN = "codex@openai-codex"
+SELF = ".agents/skills/codex-delegate/scripts/codex_delegate.py"
+LEVELS = ("full", "review")
+EXIT_REFUSED = 2      # モードが off、または段階の外
+EXIT_PROTECTED = 3    # Codex が保護対象を変えた
+
+# 書込みタスクの前後で比べるもの。プラグインは sandbox を明示して Codex を起動するため、権限プロファイル
+# (.codex/config.toml)が外れ、.claude/settings.json などへの書込が止まらない(codex-cli 0.180.0 で実測)
+PROTECTED = (
+    ".agents", ".codex", ".claude", "CLAUDE.md", "AGENTS.md", "REVIEW.md", "constitution.md",
+    "project-config.md", ".mcp.json", "input/requirements",
+)
+SKIP_DIRS = {"worktrees", "agent-memory-local", "__pycache__", "node_modules"}
+# verify-gate.sh の NON_SOURCE_RE と同じ対象(検証を求めないファイル)
+NON_SOURCE = re.compile(
+    r"(^|/)(output|docs|input|testreport|\.claude|\.agents|\.codex|\.github|node_modules|dist|build|coverage)(/|$)"
+    r"|\.(md|txt|json|ya?ml|toml|lock|csv|svg|png|jpg)$"
+)
+
+
+def project_dir() -> Path:
+    env = os.environ.get("BLUEPRINT_PROJECT_DIR") or os.environ.get("CLAUDE_PROJECT_DIR")
+    if env:
+        return Path(env).resolve()
+    # <root>/.agents/skills/codex-delegate/scripts/codex_delegate.py
+    return Path(__file__).resolve().parents[4]
+
+
+ROOT = project_dir()
+STATE = ROOT / "testreport" / "codex-delegate"
+STATE_FILE = STATE / "state.json"
+RUNS = STATE / "runs.jsonl"
+
+
+def is_ja() -> bool:
+    manifest = ROOT / ".agents" / "blueprint-manifest.txt"
+    if manifest.is_file():
+        m = re.search(r"^# mirror: (\w+)", manifest.read_text(encoding="utf-8", errors="replace"), re.M)
+        if m:
+            return m.group(1) == "ja"
+    return "project-blueprint-en" not in Path(__file__).resolve().parts
+
+
+JA = is_ja()
+
+
+def t(ja: str, en: str) -> str:
+    return ja if JA else en
+
+
+# ── モードの状態 ─────────────────────────────────────────────
+def level() -> str | None:
+    """on なら段階、off なら None。読めない状態ファイルは off とみなす。"""
+    try:
+        value = json.loads(STATE_FILE.read_text(encoding="utf-8")).get("level")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return value if value in LEVELS else None
+
+
+def rules(lv: str) -> str:
+    d = f"python3 {SELF} run"
+    lines = [
+        t(f"[codex-delegate] Codex 委譲モード: on(段階 {lv})。利用者は Codex(OpenAI の契約)に作業を回して、Claude の使用量を抑えたい。",
+          f"[codex-delegate] Codex delegation mode: on (level {lv}). The user wants work routed to Codex (their OpenAI plan) to save Claude usage."),
+        t("下に当たる作業は、利用者に聞かずに Codex へ回す(プロジェクトのルートで実行する):",
+          "Route the following to Codex without asking first (run from the project root):"),
+        t(f"- 実装後のレビュー: `{d} review`(ブランチ全体は `--base main`)。Claude 側の `/code-review` と重ねて回さない",
+          f"- Review after implementing: `{d} review` (`--base main` for the whole branch). Do not also run Claude's `/code-review`"),
+        t(f"- 設計判断・認証・データ移行など、前提を疑うべき変更: `{d} adversarial-review \"<観点>\"`",
+          f"- Changes whose assumptions need challenging (design decisions, auth, data migration): `{d} adversarial-review \"<focus>\"`"),
+        t(f"- 広い範囲を読む調査・原因究明: `{d} task \"<依頼>\"`(読取専用)",
+          f"- Investigation and root-cause analysis that reads widely: `{d} task \"<request>\"` (read-only)"),
+    ]
+    if lv == "full":
+        lines += [
+            t(f"- 仕様と完了条件が決まっている実装・修正・テスト追加: `{d} task --write \"<依頼>\"`",
+              f"- Implementation, fixes and tests whose spec and done criteria are settled: `{d} task --write \"<request>\"`"),
+            t("  依頼文には目的・対象ファイル・完了条件・検証コマンドを書く(Codex はこの会話を知らない)。"
+              "書込みタスクは 1 本ずつ。走っている間は作業ツリーを編集しない",
+              "  State the goal, target files, done criteria and verification command (Codex has not seen this conversation). "
+              "One write task at a time; do not edit the working tree while it runs"),
+        ]
+    else:
+        lines.append(t("- 実装と修正は Claude が行う(段階 review では `--write` を使えない)",
+                       "- Claude does the implementation and fixes (`--write` is refused at level review)"))
+    lines += [
+        t("Claude が受け持つ: 要件・設計の決定、品質ゲートの判定、数回のツール呼び出しで済む作業、秘密情報に触れる作業、commit / push。",
+          "Claude keeps: requirement and design decisions, quality-gate verdicts, work that takes only a few tool calls, anything touching secrets, commit / push."),
+        t("数分かかるので Bash の `run_in_background: true` で起動する。結果は出典を Codex と書いて伝え、指摘は採否を自分で判断する。"
+          "Codex が書いた差分は自分で読み、検証コマンドを自分で実行してから完了にする。",
+          "Runs take minutes, so start them with Bash `run_in_background: true`. Attribute results to Codex and judge each finding yourself. "
+          "Read any diff Codex wrote and run the verification command yourself before calling it done."),
+        t("Codex が失敗したら(使用上限・未ログインなど)、その旨を伝えて Claude で続ける。`/codex-delegate off` で解除。",
+          "If Codex fails (usage limit, not logged in), say so and continue with Claude. `/codex-delegate off` turns this off."),
+    ]
+    return "\n".join(lines)
+
+
+# ── プラグインの場所と準備状況 ───────────────────────────────
+def claude_home() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def find_companion() -> Path | None:
+    """installed_plugins.json の記録から companion を探す(版ごとにパスが変わるため固定しない)。"""
+    try:
+        data = json.loads((claude_home() / "plugins" / "installed_plugins.json").read_text(encoding="utf-8"))
+        entries = data["plugins"][PLUGIN]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    if not isinstance(entries, list):
+        return None
+    for e in entries:
+        if not isinstance(e, dict) or not e.get("installPath"):
+            continue
+        # project / local スコープの導入は、そのプロジェクトのものだけを使う
+        if e.get("projectPath") and Path(e["projectPath"]).resolve() != ROOT:
+            continue
+        script = Path(e["installPath"]) / "scripts" / "codex-companion.mjs"
+        if script.is_file():
+            return script
+    return None
+
+
+def readiness() -> list[str]:
+    """足りないものと直し方。空なら準備完了。"""
+    problems = []
+    if not shutil.which("node"):
+        problems.append(t("node がありません(18.18 以上を入れる)", "node is missing (install 18.18 or later)"))
+    if find_companion() is None:
+        problems.append(t("プラグイン codex-plugin-cc がありません。Claude Code で次を実行: ",
+                          "The codex-plugin-cc plugin is missing. In Claude Code run: ")
+                        + "/plugin marketplace add openai/codex-plugin-cc → /plugin install codex@openai-codex → /reload-plugins")
+    if not shutil.which("codex"):
+        problems.append(t("codex がありません: npm install -g @openai/codex", "codex is missing: npm install -g @openai/codex"))
+    else:
+        try:
+            r = subprocess.run(["codex", "login", "status"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+            out = (r.stdout + r.stderr).strip()
+            if r.returncode != 0:
+                problems.append(t("Codex に未ログインです: ! codex login", "Codex is not logged in: ! codex login"))
+            elif "api key" in out.lower():
+                problems.append(t("Codex が API キーでログインしています。契約の枠ではなく従量課金になります: ! codex login で ChatGPT に切り替える",
+                                  "Codex is logged in with an API key, which bills per use instead of your plan: switch to ChatGPT with ! codex login"))
+        except (OSError, subprocess.TimeoutExpired):
+            problems.append(t("codex login status を実行できません", "could not run codex login status"))
+    return problems
+
+
+# ── ファイルの比較 ───────────────────────────────────────────
+def digest(path: Path) -> str:
+    try:
+        if path.is_symlink():
+            return "link:" + os.readlink(path)
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return "unreadable"
+
+
+def protected_snapshot() -> dict[str, str]:
+    snap: dict[str, str] = {}
+    for rel in PROTECTED:
+        top = ROOT / rel
+        if top.is_file() or top.is_symlink():
+            snap[rel] = digest(top)
+        elif top.is_dir():
+            for base, dirs, files in os.walk(top):
+                # ディレクトリへのリンク(.claude/skills/<名前>)は中へ入らず、リンク先だけを比べる
+                links = [d for d in dirs if (Path(base) / d).is_symlink()]
+                dirs[:] = [d for d in dirs if d not in SKIP_DIRS and d not in links]
+                for name in files + links:
+                    p = Path(base) / name
+                    snap[p.relative_to(ROOT).as_posix()] = digest(p)
+    return snap
+
+
+def worktree_snapshot() -> dict[str, str]:
+    """コミットと違うファイル(未追跡を含む)の内容。git リポジトリでなければ空。"""
+    try:
+        r = subprocess.run(["git", "-C", str(ROOT), "status", "--porcelain", "-z", "--no-renames", "-uall", "--", "."],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
+        top = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--show-toplevel"],
+                             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    if r.returncode != 0 or top.returncode != 0:
+        return {}
+    base = Path(top.stdout.strip())
+    snap = {}
+    for item in r.stdout.decode("utf-8", "surrogateescape").split("\0"):
+        if len(item) > 3:
+            path = base / item[3:]
+            snap[os.path.relpath(path, ROOT)] = digest(path) if path.exists() or path.is_symlink() else "deleted"
+    return snap
+
+
+def changed(before: dict[str, str], after: dict[str, str]) -> list[str]:
+    return sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+
+
+def mark_edit() -> None:
+    """Codex の編集を verify-gate.sh に伝える(フックは Claude の Edit / Write しか見ていない)。"""
+    sid = os.environ.get("CODEX_COMPANION_SESSION_ID", "")[:16]
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", sid):
+        return
+    try:
+        d = ROOT / "testreport" / ".verify"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / f"{sid}.edit").write_text(f"{int(time.time())}\n", encoding="utf-8")
+    except OSError:
+        pass
+
+
+# ── Codex の呼び出し ─────────────────────────────────────────
+def task_prompt(text: str, write: bool) -> str:
+    head = [
+        t("Claude Code から委譲された作業です。AGENTS.md の規則に従ってください。",
+          "This work is delegated from Claude Code. Follow the rules in AGENTS.md."),
+        t("- .env・秘密鍵・認証情報のファイルは読まない", "- Do not read .env, private keys or credential files"),
+    ]
+    if write:
+        head += [
+            t("- 変更しない: ", "- Do not change: ") + ", ".join(PROTECTED),
+            t("- git commit / push はしない。依頼の範囲だけを変更する", "- Do not git commit or push. Change only what the request covers"),
+            t("- 最後に、変更したファイル・実行した検証コマンドと結果・残った問題を書く",
+              "- End with the files changed, the verification commands run with their results, and open problems"),
+        ]
+    else:
+        head.append(t("- ファイルは変更しない。根拠をファイル名と行番号で示す", "- Do not change files. Cite file names and line numbers as evidence"))
+    return "\n".join(head) + "\n\n" + text
+
+
+def companion_env() -> dict[str, str]:
+    env = dict(os.environ)
+    # ほかのプラグインが CLAUDE_PLUGIN_DATA を上書きしていても、/codex:status と同じ場所に記録させる
+    data = claude_home() / "plugins" / "data" / re.sub(r"[^A-Za-z0-9_-]", "-", PLUGIN)
+    if data.is_dir():
+        env["CLAUDE_PLUGIN_DATA"] = str(data)
+    return env
+
+
+def log_run(kind: str, write: bool, seconds: float, code: int) -> None:
+    try:
+        STATE.mkdir(parents=True, exist_ok=True)
+        with RUNS.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({"ts": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"), "kind": kind,
+                                "write": write, "seconds": round(seconds), "exit": code}) + "\n")
+    except OSError:
+        pass
+
+
+def cmd_run(a: argparse.Namespace) -> int:
+    # 確認と中止は off でもできるようにする(off にしたあと、走っているジョブを止められなくなるため)
+    lv = level()
+    if lv is None and a.kind not in ("jobs", "result", "cancel"):
+        print(t("Codex 委譲モードは off です。利用者が /codex-delegate on で有効にします。",
+                "Codex delegation mode is off. The user turns it on with /codex-delegate on."), file=sys.stderr)
+        return EXIT_REFUSED
+    write = bool(getattr(a, "write", False))
+    if write and lv != "full":
+        print(t("段階 review では書込みタスクを委譲できません(/codex-delegate on full で広げる)。",
+                "Write tasks are refused at level review (widen with /codex-delegate on full)."), file=sys.stderr)
+        return EXIT_REFUSED
+    companion = find_companion()
+    if companion is None or not shutil.which("node"):
+        for p in readiness():
+            print("NG: " + p, file=sys.stderr)
+        return 1
+
+    args: list[str]
+    if a.kind in ("review", "adversarial-review"):
+        # `--wait` は companion では何もしない印。引数が 1 個だけだと companion が空白で分割するので、必ず 2 個以上にする
+        args = [a.kind, "--wait"]
+        for flag in ("base", "scope", "model"):
+            if getattr(a, flag):
+                args += [f"--{flag}", getattr(a, flag)]
+        focus = " ".join(getattr(a, "focus", []) or [])
+        if focus:
+            args += ["--", focus]
+    elif a.kind == "task":
+        text = " ".join(a.prompt).strip()
+        if a.prompt_file:
+            text = Path(a.prompt_file).read_text(encoding="utf-8").strip()
+        if not text:
+            print(t("依頼文がありません", "The request is empty"), file=sys.stderr)
+            return 1
+        args = ["task", "--resume-last" if a.resume else "--fresh"]
+        if write:
+            args.append("--write")
+        for flag in ("model", "effort"):
+            if getattr(a, flag):
+                args += [f"--{flag}", getattr(a, flag)]
+        args += ["--", task_prompt(text, write)]
+    else:
+        args = ["status" if a.kind == "jobs" else a.kind]
+        if getattr(a, "id", None):
+            args.append(a.id)
+
+    before_protected = protected_snapshot() if write else {}
+    before_tree = worktree_snapshot() if write else {}
+    started = time.time()
+    code = subprocess.call(["node", str(companion), *args], cwd=ROOT, env=companion_env(), stdin=subprocess.DEVNULL)
+    if a.kind in ("review", "adversarial-review", "task", "transfer"):
+        log_run(a.kind, write, time.time() - started, code)
+    if not write:
+        return code
+
+    sys.stdout.flush()
+    files = changed(before_tree, worktree_snapshot())
+    if files:
+        print("\n" + t("[codex-delegate] この間に変わったファイル:", "[codex-delegate] Files changed during the run:"))
+        for f in files[:50]:
+            print(f"  {f}")
+        if len(files) > 50:
+            print(t(f"  ほか {len(files) - 50} 件", f"  and {len(files) - 50} more"))
+        if any(not NON_SOURCE.search(f) for f in files):
+            mark_edit()
+        print(t("差分を読み、検証コマンドを実行してから完了にすること。", "Read the diff and run the verification command before calling it done."))
+    touched = changed(before_protected, protected_snapshot())
+    if touched:
+        print("\n" + t("[codex-delegate] 警告: 委譲中に保護対象が変わりました。自動では戻していません。内容を利用者に示し、判断を仰ぐこと:",
+                       "[codex-delegate] WARNING: protected files changed during the run. Nothing was reverted. Show the user and let them decide:"))
+        for f in touched:
+            print(f"  {f}")
+        return EXIT_PROTECTED
+    return code
+
+
+# ── モードの切り替え ─────────────────────────────────────────
+def cmd_on(a: argparse.Namespace) -> int:
+    problems = readiness()
+    if problems:
+        print(t("準備が足りないため on にしませんでした:", "Not turned on because the setup is incomplete:"))
+        for p in problems:
+            print("NG: " + p)
+        return 1
+    STATE.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps({"level": a.level}) + "\n", encoding="utf-8")
+    print(rules(a.level))
+    return 0
+
+
+def cmd_off(_: argparse.Namespace) -> int:
+    if STATE_FILE.exists():
+        STATE_FILE.unlink()
+    print(t("Codex 委譲モード: off。以後は Claude が自分で行う。走っているジョブは止めていない(run jobs / run cancel)。",
+            "Codex delegation mode: off. Claude does the work itself from here. Running jobs were not stopped (run jobs / run cancel)."))
+    return 0
+
+
+def recent_runs(days: int = 7) -> dict[str, int]:
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
+    counts: dict[str, int] = {}
+    try:
+        lines = RUNS.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return counts
+    for line in lines:
+        try:
+            r = json.loads(line)
+            if dt.datetime.fromisoformat(r["ts"]) >= since:
+                kind = r["kind"] + (" --write" if r.get("write") else "")
+                counts[kind] = counts.get(kind, 0) + 1
+        except (ValueError, KeyError, TypeError):
+            continue
+    return counts
+
+
+def cmd_status(_: argparse.Namespace) -> int:
+    lv = level()
+    print(t("モード: ", "Mode: ") + (f"on ({lv})" if lv else "off"))
+    problems = readiness()
+    for p in problems:
+        print("NG: " + p)
+    if not problems:
+        print(t("準備: OK(node・プラグイン・codex のログイン)", "Setup: OK (node, plugin, codex login)"))
+    counts = recent_runs()
+    print(t("直近 7 日の委譲: ", "Delegated in the last 7 days: ")
+          + (", ".join(f"{k} {v}" for k, v in sorted(counts.items())) or "0"))
+    return 0 if not problems else 1
+
+
+def cmd_context(_: argparse.Namespace) -> int:
+    """session-start.sh が呼ぶ。on のときだけ方針を出す。"""
+    lv = level()
+    if lv:
+        print(rules(lv))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="codex_delegate.py", description=t("Codex 委譲モード", "Codex delegation mode"))
+    sub = p.add_subparsers(dest="cmd", required=True)
+    on = sub.add_parser("on", help=t("on にする", "turn on"))
+    on.add_argument("--level", choices=LEVELS, default="full")
+    on.set_defaults(func=cmd_on)
+    sub.add_parser("off", help=t("off にする", "turn off")).set_defaults(func=cmd_off)
+    sub.add_parser("status", help=t("状態を見る", "show the state")).set_defaults(func=cmd_status)
+    sub.add_parser("context", help=t("方針を出力する(フック用)", "print the rules (for the hook)")).set_defaults(func=cmd_context)
+
+    run = sub.add_parser("run", help=t("Codex を呼ぶ", "call Codex"))
+    run.set_defaults(func=cmd_run)
+    kinds = run.add_subparsers(dest="kind", required=True)
+    for kind in ("review", "adversarial-review"):
+        r = kinds.add_parser(kind)
+        r.add_argument("--base")
+        r.add_argument("--scope", choices=("auto", "working-tree", "branch"))
+        r.add_argument("--model")
+        if kind == "adversarial-review":
+            r.add_argument("focus", nargs="*")
+    task = kinds.add_parser("task")
+    task.add_argument("--write", action="store_true")
+    task.add_argument("--resume", action="store_true")
+    task.add_argument("--model")
+    task.add_argument("--effort", choices=("none", "minimal", "low", "medium", "high", "xhigh"))
+    task.add_argument("--prompt-file")
+    task.add_argument("prompt", nargs="*")
+    kinds.add_parser("transfer")
+    kinds.add_parser("jobs").add_argument("id", nargs="?")
+    kinds.add_parser("result").add_argument("id", nargs="?")
+    kinds.add_parser("cancel").add_argument("id", nargs="?")
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    a = build_parser().parse_args(argv)
+    return a.func(a)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

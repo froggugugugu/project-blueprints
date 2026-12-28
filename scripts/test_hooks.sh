@@ -93,6 +93,8 @@ for MIRROR in project-blueprint project-blueprint-en; do
     run_hook "$H/verify-gate.sh" track '{"session_id":"s3","tool_name":"Bash","tool_input":{"command":"test -f foo && echo ok"}}' >/dev/null
     [[ ! -f "$T/testreport/.verify/s3.verify" ]] && ok "verify-gate track: 'test -f' は検証扱いしない" || ng "verify-gate track: 'test -f' は検証扱いしない" "no s3.verify" "s3.verify exists"
 
+    run_hook "$H/verify-gate.sh" track '{"session_id":"s3","tool_name":"Bash","tool_input":{"command":"python3 .agents/skills/codex-delegate/scripts/codex_delegate.py run task --write \"fix it and run npm test\""}}' >/dev/null
+    [[ ! -f "$T/testreport/.verify/s3.verify" ]] && ok "verify-gate track: Codex への依頼文は検証扱いしない" || ng "verify-gate track: Codex への依頼文は検証扱いしない" "no s3.verify" "s3.verify exists"
     OUT="$(run_hook "$H/verify-gate.sh" gate '{"session_id":"s1","stop_hook_active":false,"background_tasks":[]}' standard)"
     expect_contains "verify-gate gate: standard は systemMessage" '"systemMessage"' "$OUT"
     OUT="$(run_hook "$H/verify-gate.sh" gate '{"session_id":"s1","stop_hook_active":false}' strict)"
@@ -122,6 +124,20 @@ for MIRROR in project-blueprint project-blueprint-en; do
     run_hook "$H/permission-denied-log.sh" "" '{"session_id":"abcdef12","tool_name":"Bash","tool_input":{"command":"aws s3 cp build.zip s3://external/"},"reason":"Blocked by classifier","permission_mode":"auto"}' >/dev/null
     LOG="$(cat "$T/testreport/denials/abcdef12.jsonl" 2>/dev/null)"
     expect_contains "permission-denied-log: JSONL に記録" '"reason":"Blocked by classifier"' "$LOG"
+
+    # ── session-start.sh(Codex 委譲モード)──
+    mkdir -p "$T/testreport/codex-delegate" "$T/.agents/skills/codex-delegate"
+    cp -r "$H/../skills/codex-delegate/scripts" "$T/.agents/skills/codex-delegate/"
+    OUT="$(run_hook "$H/session-start.sh" "" '{"session_id":"s","source":"startup"}')"
+    [[ "$OUT" != *"[codex-delegate]"* ]] && ok "session-start: 委譲モードが off なら方針を出さない" || ng "session-start: 委譲モードが off なら方針を出さない" "no rules" "$OUT"
+    echo '{"level": "review"}' > "$T/testreport/codex-delegate/state.json"
+    for src in startup compact; do
+        OUT="$(run_hook "$H/session-start.sh" "" "{\"session_id\":\"s\",\"source\":\"$src\"}")"
+        expect_contains "session-start: 委譲モードが on なら方針を注入($src)" '[codex-delegate]' "$OUT"
+    done
+    OUT="$(BLUEPRINT_AGENT=codex run_hook "$H/session-start.sh" "" '{"session_id":"s","source":"startup"}')"
+    [[ "$OUT" != *"[codex-delegate]"* ]] && ok "session-start: Codex 自身には委譲の方針を出さない" || ng "session-start: Codex 自身には委譲の方針を出さない" "no rules" "$OUT"
+    mv "$T/testreport/codex-delegate/state.json" "$T/testreport/codex-delegate/state.off"
 
     # ── session-start.sh(SessionStart: PROGRESS 注入 + docs 肥大化)──
     cp "$REPO/$MIRROR/.agents/tasks/PROGRESS_TEMPLATE.md" "$T/output/tasks/PROGRESS.md"

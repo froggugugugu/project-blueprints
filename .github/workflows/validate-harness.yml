@@ -55,6 +55,9 @@ jobs:
       - name: /always-on のランナーの機能テスト（偽の CLI で受信箱 → ラン → 質問と再開、始める・止める・再開を通す）
         run: bash scripts/validate-harness.sh --always-on
 
+      - name: /codex-delegate モードの機能テスト（偽の node・codex・プラグインで切り替え・起動の拒否・保護対象の検知を通す）
+        run: bash scripts/validate-harness.sh --codex-delegate
+
   validate-online:
     # npm レジストリに触るため PR ごとには回さない。
     # main への push と手動実行のときだけ、テンプレートが参照するパッケージの実在を確認する。
