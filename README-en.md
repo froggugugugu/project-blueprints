@@ -95,7 +95,7 @@ You do not have to use all of them. One skill on its own is a valid way to start
 
 Auxiliary skills: `/ui-ux-design`, `/hig-compliance`, `/design-system-audit`, `/adr`, `/review-fix`, `/harness-refine`, `/limit-resume`.
 Optional feature (not installed by default; `setup.sh --with always-on`): `/always-on` — an always-on runner that keeps starting short runs on events (requests, timers, requirement memos, PR comments / CI failures, PROGRESS.md).
-Optional feature (not installed by default; `setup.sh --with codex-delegate`): `/codex-delegate` — a mode in which Claude Code routes reviews, investigation and implementation to the Codex CLI through OpenAI's official plugin.
+Optional feature (not installed by default; `setup.sh --with codex-delegate`): `/codex-delegate` — a mode in which Claude Code routes reviews, investigation and implementation to the Codex CLI through OpenAI's official plugin. With `setup.sh --user --with codex-delegate` it goes into `~/.claude` and works in git repositories without the harness too.
 The last one is a meta-skill that diagnoses and strengthens the harness itself.
 
 ---

@@ -349,9 +349,154 @@ class Run(Base):
         self.assertIn("task --write 1", out)
 
 
+class User(Base):
+    """ユーザー環境(~/.claude)への導入。setup.sh --user を実際に動かす。"""
+
+    def setUp(self):
+        super().setUp()
+        shutil.rmtree(self.root / ".agents")
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "no harness")
+        self.settings = self.home / "settings.json"
+        self.original = {"model": "x", "hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "echo 日本語"}]}], "Stop": []}, "z": 1}
+        self.settings.write_text(json.dumps(self.original, ensure_ascii=False))
+        self.settings.chmod(0o600)
+        self.skill = self.home / "skills/codex-delegate"
+
+    def git(self, *args):
+        return subprocess.run(["git", "-C", str(self.root), *args], check=True, capture_output=True, text=True).stdout
+
+    def setup_sh(self, *args, mirror="project-blueprint"):
+        r = subprocess.run(["bash", str(REPO / mirror / "setup.sh"), "--user", *(args or ("--with", "codex-delegate"))],
+                           cwd=self.tmp, env=self.env, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def cli(self, *args, cwd=None, stdin=None, **env):
+        r = subprocess.run([sys.executable, "-B", str(self.skill / "scripts/codex_delegate.py"), *args], cwd=cwd or self.root,
+                           env={**self.env, **env}, input=stdin, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def hook(self, cwd):
+        cmds = [h["command"] for g in json.loads(self.settings.read_text())["hooks"]["SessionStart"] for h in g["hooks"]]
+        ours = [c for c in cmds if "codex_delegate.py" in c]
+        self.assertEqual(len(ours), 1)
+        return subprocess.run(ours[0], shell=True, cwd=cwd, env=self.env, capture_output=True, text=True).stdout
+
+    def test_install_update_remove(self):
+        for _ in range(2):   # 2 回目は更新。フックは増えない
+            code, out = self.setup_sh()
+            self.assertEqual(code, 0, out)
+        now = json.loads(self.settings.read_text())
+        self.assertEqual(list(now), list(self.original))
+        self.assertEqual(now["hooks"]["SessionStart"][0], self.original["hooks"]["SessionStart"][0])
+        self.assertIn("日本語", self.settings.read_text())
+        self.assertEqual(self.settings.stat().st_mode & 0o777, 0o600)
+        kept = list((self.home / "codex-delegate/backup").glob("*/settings.json"))
+        self.assertEqual([json.loads(k.read_text()) for k in kept], [self.original])
+        self.assertNotIn(".agents/skills/codex-delegate/scripts", (self.skill / "SKILL.md").read_text())
+        self.assertEqual(self.setup_sh("--with", "codex-delegate", "--remove")[0], 0)
+        self.assertEqual(json.loads(self.settings.read_text()), self.original)
+        self.assertFalse(self.skill.exists())
+
+    def test_mode_is_per_repository_and_leaves_no_files(self):
+        self.setup_sh()
+        sub = self.root / "src"
+        self.assertEqual(self.hook(sub), "")
+        code, out = self.cli("on", cwd=sub)
+        self.assertEqual(code, 0, out)
+        self.assertIn(str(self.skill / "scripts/codex_delegate.py"), out)
+        self.assertEqual(self.hook(self.root), out)   # サブディレクトリからでも同じリポジトリ
+        other = self.tmp / "other"
+        other.mkdir()
+        subprocess.run(["git", "init", "-q", str(other)], check=True)
+        self.assertEqual(self.hook(other), "")
+        self.assertEqual(self.cli("run", "task", "x", cwd=other)[0], 2)
+        code, out = self.cli("run", "task", "--write", "--prompt-file", "-", stdin="long request\n", FAKE_EDIT="src/app.py")
+        self.assertEqual(code, 0, out)
+        self.assertTrue(self.sent()[0]["args"][-1].endswith("long request"))
+        self.assertEqual(self.git("status", "--porcelain", "--ignored").split(), ["M", "src/app.py"])
+        self.assertIn("task --write 1", self.cli("status")[1])
+        self.assertEqual(self.cli("run", "task", "--write", "x", FAKE_EDIT="AGENTS.md")[0], 3)
+        self.cli("off")
+        self.assertEqual(self.hook(self.root), "")
+
+    def test_state_inside_a_repository_is_not_trusted(self):
+        self.setup_sh()
+        f = self.root / "testreport/codex-delegate/state.json"
+        f.parent.mkdir(parents=True)
+        f.write_text('{"level": "full"}')
+        self.assertEqual(self.hook(self.root), "")
+        self.assertEqual(self.cli("run", "task", "--write", "x")[0], 2)
+        self.assertEqual(self.sent(), [])
+
+    def test_project_install_is_switched_together(self):
+        self.setup_sh()
+        dest = self.root / REL
+        dest.parent.mkdir(parents=True)
+        shutil.copyfile(SCRIPT, dest)
+        for args in (["off"], ["on"]):   # どちらでも、プロジェクト側に残った on を片付ける
+            self.assertEqual(Base.cli(self, "on")[0], 0)
+            self.assertEqual(self.cli(*args)[0], 0)
+            self.assertEqual(Base.cli(self, "context"), (0, ""))
+
+    def test_refused_outside_a_repository_or_around_settings(self):
+        self.setup_sh()
+        plain = self.tmp / "plain"
+        plain.mkdir()
+        self.assertEqual(self.cli("on", cwd=plain)[0], 1)
+        subprocess.run(["git", "init", "-q", str(self.tmp)], check=True)   # 設定を含む場所(dotfiles を管理するホームなど)
+        for d in (self.tmp, self.home, self.skill):
+            self.assertEqual(self.cli("on", cwd=d)[0], 1, d)
+
+    def test_nothing_changes_when_it_cannot_be_done_safely(self):
+        for body in ("{ // comment\n}", "[]", '{"hooks": null}', '{"hooks": {"SessionStart": {}x}}', '{"hooks": {"SessionStart": ["a"]}}'):
+            self.settings.write_text(body)
+            self.assertEqual(self.setup_sh()[0], 1, body)
+            self.assertEqual(self.settings.read_text(), body)
+            self.assertFalse(self.skill.exists())
+        self.settings.write_text("{}")
+        self.skill.mkdir(parents=True)
+        (self.skill / "SKILL.md").write_text("mine")
+        for extra in ((), ("--remove",)):
+            self.assertEqual(self.setup_sh("--with", "codex-delegate", *extra)[0], 1)
+        self.assertEqual((self.skill / "SKILL.md").read_text(), "mine")
+        self.assertEqual(self.settings.read_text(), "{}")
+
+    def test_modified_skill_and_linked_settings_are_kept(self):
+        real = self.tmp / "dotfiles.json"
+        self.settings.rename(real)
+        self.settings.symlink_to(real)
+        self.setup_sh()
+        self.assertTrue(self.settings.is_symlink())
+        self.assertIn("codex_delegate.py", real.read_text())
+        (self.skill / "SKILL.md").write_text("edited")
+        self.assertEqual(self.setup_sh()[0], 0)
+        kept = list((self.home / "codex-delegate/backup").glob("*/skill/SKILL.md"))
+        self.assertEqual([k.read_text() for k in kept], ["edited"])
+
+    def test_bad_combinations_and_default_location(self):
+        for args in (["--with", "always-on"], ["--with", "codex-delegate", str(self.root)], ["--with", "codex-delegate", "--upgrade"],
+                     ["--with", "codex-delegate", "--agent", "both"], ["--with", "codex-delegate", "--profile", "full"], ["--remove"]):
+            self.assertEqual(self.setup_sh(*args)[0], 1, args)
+        self.assertFalse(self.skill.exists())
+        # CLAUDE_CONFIG_DIR が無いときは ~/.claude。コマンドは ~ で書く
+        self.env.pop("CLAUDE_CONFIG_DIR")
+        self.env["HOME"] = str(self.tmp / "my home")
+        code, out = self.setup_sh(mirror="project-blueprint-en")
+        self.assertEqual(code, 0, out)
+        d = self.tmp / "my home/.claude"
+        self.assertIn("Bash(python3 ~/.claude/skills/codex-delegate/scripts/codex_delegate.py on)", (d / "skills/codex-delegate/SKILL.md").read_text())
+        self.settings = d / "settings.json"
+        self.assertEqual(self.hook(self.root), "")
+        r = subprocess.run("python3 -B ~/.claude/skills/codex-delegate/scripts/codex_delegate.py off", shell=True, cwd=self.root,
+                           env=self.env, capture_output=True, text=True)
+        self.assertIn("Codex delegation mode: off", r.stdout)
+
+
 class Mirror(unittest.TestCase):
     def test_identical(self):
         self.assertEqual(SCRIPT.read_bytes(), MIRROR.read_bytes())
+        self.assertEqual(SCRIPT.with_name("user_install.py").read_bytes(), MIRROR.with_name("user_install.py").read_bytes())
 
 
 if __name__ == "__main__":

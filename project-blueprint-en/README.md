@@ -658,6 +658,15 @@ Optional feature (not installed by default): `/codex-delegate` — a mode in whi
 /codex-delegate off         # turn it off
 ```
 
+To use it in any repository, install it into your user environment instead of a project.
+
+```bash
+bash setup.sh --user --with codex-delegate            # install or update
+bash setup.sh --user --with codex-delegate --remove   # uninstall
+```
+
+The skill goes into `~/.claude/skills/codex-delegate/`, and one SessionStart hook is added to `~/.claude/settings.json` (the previous file is kept under `~/.claude/codex-delegate/backup/`). On / off is per repository and recorded in `~/.claude/codex-delegate/`. If a project has the same skill, the user environment's copy takes precedence
+
 While it is on, code is sent to OpenAI, and the `.env` read denial does not apply to Codex (see "Where Codex does not give the same guarantee" in `.agents/guardrails.md`)
 
 ---

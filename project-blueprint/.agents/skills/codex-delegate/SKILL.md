@@ -11,7 +11,14 @@ disable-model-invocation: true
 # Codex Delegate — Codex に作業を回すモード
 
 on の間、Claude はレビュー・調査・(段階 `full` なら)実装を、頼まれなくても Codex CLI に回す。
-モードは `testreport/codex-delegate/state.json` に残り、次のセッションでも SessionStart フックが方針を知らせる。
+モードは次のセッションにも残り、SessionStart フックが方針を知らせる。on / off はリポジトリごと。
+
+| 導入先 | 対象 | モードの記録 |
+| ------ | ---- | ------------ |
+| プロジェクト(`setup.sh <dir> --with codex-delegate`) | そのプロジェクト | `testreport/codex-delegate/` |
+| ユーザー環境(`setup.sh --user --with codex-delegate`) | 今いる git リポジトリ | `~/.claude/codex-delegate/`(リポジトリには何も作らない) |
+
+両方に入っているときは、ユーザー環境のものが動く(Claude Code は個人の skill を優先する)。
 
 呼び出しには OpenAI 公式プラグイン [codex-plugin-cc](https://github.com/openai/codex-plugin-cc) を使う。プラグインのコマンドは
 `/codex:rescue` と `/codex:setup` 以外、利用者が打たないと動かない。このモードの on が、Claude から起こしてよいという利用者の許可になる。
@@ -45,7 +52,7 @@ Codex から `$codex-delegate` で呼ばれたときは、Claude Code 用のモ�
 | -------------------------- | ------------------------------ |
 | `/codex:review` | `python3 $D run review [--base <ref>]` |
 | `/codex:adversarial-review` | `python3 $D run adversarial-review [--base <ref>] "<観点>"` |
-| `/codex:rescue` | `python3 $D run task [--write] [--resume] "<依頼>"`(長い依頼は `testreport/codex-delegate/` か `output/` に書いて `--prompt-file <path>`) |
+| `/codex:rescue` | `python3 $D run task [--write] [--resume] "<依頼>"`(長い依頼は `--prompt-file -` で標準入力から渡すか、`testreport/codex-delegate/` か `output/` に書いて `--prompt-file <path>`) |
 | `/codex:transfer` | `python3 $D run transfer`。利用者が Codex で続けたいと言ったときだけ |
 | `/codex:status` `/codex:result` `/codex:cancel` | `python3 $D run jobs` / `run result [id]` / `run cancel [id]` |
 
@@ -69,4 +76,4 @@ Codex から `$codex-delegate` で呼ばれたときは、Claude Code 用のモ�
 4. 走っているジョブは Claude Code のセッションが終わると止まる。途中で止めるときは、書込みタスクを起動した Bash を止める。
    `/codex:cancel` や `run cancel` は Codex の応答を止めるだけで、起動済みのシェルコマンドは動き続ける(codex-cli 0.180.0 で実測)。書込みタスクなら、起動した側が後始末をする
 5. プラグインの review gate(`/codex:setup --enable-review-gate`)は、応答のたびに Codex が走って枠を早く使うため、このモードでは有効にしない
-6. `minimal` プロファイルには SessionStart フックが無い。セッションごとに `/codex-delegate on` を実行する
+6. プロジェクトに入れた場合、`minimal` プロファイルには SessionStart フックが無い。セッションごとに `/codex-delegate on` を実行する

@@ -656,6 +656,15 @@ alias ao='python3 .agents/skills/always-on/scripts/always_on.py'                
 /codex-delegate off         # 解除
 ```
 
+どのリポジトリでも使いたいときは、プロジェクトではなくユーザー環境に入れる。
+
+```bash
+bash setup.sh --user --with codex-delegate            # 導入・更新
+bash setup.sh --user --with codex-delegate --remove   # 外す
+```
+
+skill が `~/.claude/skills/codex-delegate/` に入り、`~/.claude/settings.json` に SessionStart フックが 1 件足される（変更前の控えは `~/.claude/codex-delegate/backup/`）。on / off はリポジトリごとで、記録は `~/.claude/codex-delegate/` に残る。同じ skill をプロジェクトにも入れているときは、ユーザー環境のものが優先される
+
 on の間はコードが OpenAI に送られ、`.env` の読取禁止は Codex に効かない（`.agents/guardrails.md` の「Codex で同じ保証にならない点」）
 
 ---
