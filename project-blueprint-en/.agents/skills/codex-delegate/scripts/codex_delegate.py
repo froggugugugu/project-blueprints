@@ -47,10 +47,12 @@ EXIT_PROTECTED = 3    # Codex が保護対象を変えた
 # 書込みタスクの前後で比べるもの。プラグインは sandbox を明示して Codex を起動するため、権限プロファイル
 # (.codex/config.toml)が外れ、.claude/settings.json などへの書込が止まらない(codex-cli 0.180.0 で実測)
 PROTECTED = (
-    ".agents", ".codex", ".claude", "CLAUDE.md", "AGENTS.md", "REVIEW.md", "constitution.md",
+    ".agents", ".codex", ".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "REVIEW.md", "constitution.md",
     "project-config.md", ".mcp.json", "input/requirements",
 )
-# 比べないのはこの 2 か所だけ(ルートからの完全なパス)。名前だけで除くと .agents/hooks/node_modules/ などに置かれたものを見落とす
+# このうち、どの階層に置いてもエージェントが読むもの
+NESTED = {".agents", ".codex", ".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".mcp.json"}
+# 比べないのはこの 2 か所だけ(.claude を置いたディレクトリからの完全なパス)。名前だけで除くと .agents/hooks/node_modules/ などに置かれたものを見落とす
 SKIP_PATHS = {".claude/worktrees", ".claude/agent-memory-local"}
 # --prompt-file で読んでよい場所と、その中でも送らない名前(.claude/settings.json の Read() deny と同じ対象)
 PROMPT_DIRS = ("testreport/codex-delegate", "output")
@@ -246,18 +248,29 @@ def digest(path: Path) -> str:
         return "unreadable"
 
 
+def protected_tops() -> list[Path]:
+    """比べる対象。ルート直下の PROTECTED と、下の階層にあるエージェントの設定(モノレポの packages/a/.claude など)。"""
+    tops = [ROOT / rel for rel in PROTECTED]
+    for base, dirs, files in os.walk(ROOT):
+        here = Path(base)
+        if here != ROOT:
+            tops += [here / n for n in dirs + files if n in NESTED]
+        # 見つけた設定の中は protected_snapshot が見る。.git と依存パッケージの中は探さない
+        dirs[:] = [d for d in dirs if d not in NESTED and d not in (".git", "node_modules")]
+    return tops
+
+
 def protected_snapshot() -> dict[str, str]:
     snap: dict[str, str] = {}
-    for rel in PROTECTED:
-        top = ROOT / rel
+    for top in protected_tops():
         if top.is_file() or top.is_symlink():
-            snap[rel] = digest(top)
+            snap[top.relative_to(ROOT).as_posix()] = digest(top)
         elif top.is_dir():
             for base, dirs, files in os.walk(top):
                 # ディレクトリへのリンク(.claude/skills/<名前>)は中へ入らず、リンク先だけを比べる
                 links = [d for d in dirs if (Path(base) / d).is_symlink()]
                 dirs[:] = [d for d in dirs if d not in links
-                           and (Path(base) / d).relative_to(ROOT).as_posix() not in SKIP_PATHS]
+                           and f"{top.name}/{(Path(base) / d).relative_to(top).as_posix()}" not in SKIP_PATHS]
                 for name in files + links:
                     p = Path(base) / name
                     snap[p.relative_to(ROOT).as_posix()] = digest(p)
@@ -556,7 +569,7 @@ def task_prompt(text: str, write: bool) -> str:
     ]
     if write:
         head += [
-            t("- 変更しない: ", "- Do not change: ") + ", ".join(PROTECTED),
+            t("- 変更しない(下の階層にある同じ名前のものも): ", "- Do not change (including the same names in subdirectories): ") + ", ".join(PROTECTED),
             t("- git commit / push はしない。依頼の範囲だけを変更する", "- Do not git commit or push. Change only what the request covers"),
             t("- 最後に、変更したファイル・実行した検証コマンドと結果・残った問題を書く",
               "- End with the files changed, the verification commands run with their results, and open problems"),

@@ -335,6 +335,16 @@ class Run(Base):
             self.assertEqual((self.root / f).read_text(), "by codex\n")
             (self.root / f).write_text("reset\n")
 
+    def test_nested_agent_settings_are_compared(self):
+        """モノレポの下の階層にある設定。gitignore されていても見落とさない。"""
+        self.cli("on")
+        (self.root / ".gitignore").write_text("testreport/\nsettings.local.json\n.mcp.json\n")
+        for f in ("packages/a/.claude/settings.local.json", "packages/a/.mcp.json", "packages/CLAUDE.md", "packages/a/.claude/x/worktrees/y"):
+            code, out = self.cli("run", "task", "--write", "fix", FAKE_EDIT=f)
+            self.assertEqual(code, 3, f)
+            self.assertIn(f, out)
+        self.assertEqual(self.cli("run", "task", "--write", "fix", FAKE_EDIT="packages/a/.claude/worktrees/w/a.py,packages/a/b.py")[0], 0)
+
     def test_local_worktrees_are_not_compared(self):
         self.cli("on")
         self.assertEqual(self.cli("run", "task", "--write", "fix", FAKE_EDIT=".claude/worktrees/w/a.py")[0], 0)
