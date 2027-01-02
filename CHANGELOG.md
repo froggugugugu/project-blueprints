@@ -10,6 +10,10 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- **`setup.sh --user --with codex-delegate [--remove]`(JP/EN)**: `/codex-delegate` をユーザー環境(`~/.claude`)に入れられるようにした。1 回入れれば、ハーネスを入れていない git リポジトリでも使える。
+  変えるのは `~/.claude/skills/codex-delegate/` と、`~/.claude/settings.json` の SessionStart フック 1 件だけ(変更前の控えを取り、読み取れない設定や、自分が入れたものではない同名の skill があれば何も変えずに止まる)。
+  on / off はリポジトリごとで、記録は `~/.claude/codex-delegate/` に置く。リポジトリの中は状態として読まないので、clone したものに on の記録が入っていても on にならない。
+  あわせて、長い依頼文を標準入力で渡す `--prompt-file -` を足した。
 - **`/codex-delegate` skill(追加機能・JP/EN)**: Claude Code がレビュー・調査・実装を Codex CLI に回すモードを足した。Claude と OpenAI の両方を契約していて、Claude の使用量を抑えたい人向け。
   既定では入らず、`setup.sh <dir> --with codex-delegate`(導入済みなら `--upgrade --with codex-delegate`)で入る。Codex だけの導入(`--agent codex`)では断る。
   段階は `full`(レビュー・調査・実装)と `review`(レビューと調査だけ)。状態は `testreport/codex-delegate/` に置き、on の間は `session-start.sh` が方針を注入する(コンパクト直後も)。

@@ -37,6 +37,7 @@ Usage:
   bash setup.sh <target-directory> [--agent claude|codex|both] [--profile minimal|standard|full] [--links auto|symlink|copy] [--with always-on,codex-delegate]
   bash setup.sh <target-directory> --upgrade [--dry-run] [--agent claude|codex|both] [--with always-on,codex-delegate]
   bash setup.sh <target-directory> --relink
+  bash setup.sh --user --with codex-delegate [--remove]
 
 Description:
   Installs the Project Blueprint harness into the target project.
@@ -69,6 +70,11 @@ Optional features (--with, none by default; works with every profile):
              implementation to the Codex CLI through OpenAI's plugin codex-plugin-cc (saves Claude usage).
              Needs the Claude Code adapter (--agent claude | both; both also gives Codex its hooks and rules).
 
+User environment (--user, codex-delegate only, no target directory):
+  Installs the skill into ~/.claude/skills/ and adds one SessionStart hook to ~/.claude/settings.json (a backup is kept),
+  so the mode is available in every git repository without installing the harness there. On / off stays per repository.
+  Run it again to update; --remove takes both back out.
+
 Links (--links, defaults to auto):
   Claude Code reads skills from .claude/skills/ and rules from .claude/rules/, so setup.sh links those
   entries to .agents/. auto tries symbolic links and falls back to copies where they cannot be created.
@@ -99,6 +105,7 @@ EOF
   bash setup.sh <ターゲットディレクトリ> [--agent claude|codex|both] [--profile minimal|standard|full] [--links auto|symlink|copy] [--with always-on,codex-delegate]
   bash setup.sh <ターゲットディレクトリ> --upgrade [--dry-run] [--agent claude|codex|both] [--with always-on,codex-delegate]
   bash setup.sh <ターゲットディレクトリ> --relink
+  bash setup.sh --user --with codex-delegate [--remove]
 
 説明:
   Project Blueprint のハーネスをターゲットプロジェクトに導入します。
@@ -130,6 +137,11 @@ EOF
   codex-delegate  /codex-delegate skill: Claude Code がレビュー・調査・実装を OpenAI の公式プラグイン codex-plugin-cc
              経由で Codex CLI に回すモード(Claude の使用量を抑える)。Claude Code 用アダプタが要る
              (--agent claude | both。both なら Codex 側のフックと rules も入る)。
+
+ユーザー環境(--user。codex-delegate だけが対応。ターゲットは指定しない):
+  skill を ~/.claude/skills/ に入れ、~/.claude/settings.json に SessionStart フックを 1 件足す(控えを取る)。
+  ハーネスを入れていない git リポジトリでもモードを使えるようになる。on / off はリポジトリごと。
+  もう一度実行すると更新、--remove で両方を外す。
 
 リンク(--links、省略時は auto):
   Claude Code は skill を .claude/skills/、ルールを .claude/rules/ から読むため、setup.sh が各項目を
@@ -167,11 +179,14 @@ OPTIONAL_FEATURES="always-on codex-delegate"   # 既定では入れない skill(
 MODE="install"
 DRY_RUN=0
 TARGET_DIR=""
+USER_ENV=0       # 1 = --user(プロジェクトではなく ~/.claude に入れる)
+REMOVE=0         # 1 = --remove(--user 専用)
+PROFILE_SET=0
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
-        --profile)   PROFILE="${2:-}"; shift 2 ;;
-        --profile=*) PROFILE="${1#*=}"; shift ;;
+        --profile)   PROFILE="${2:-}"; PROFILE_SET=1; shift 2 ;;
+        --profile=*) PROFILE="${1#*=}"; PROFILE_SET=1; shift ;;
         --agent)     AGENT="${2:-}"; shift 2 ;;
         --agent=*)   AGENT="${1#*=}"; shift ;;
         --links)     LINKS="${2:-}"; shift 2 ;;
@@ -181,6 +196,8 @@ while [[ $# -gt 0 ]]; do
         --upgrade)   MODE="upgrade"; shift ;;
         --relink)    MODE="relink"; shift ;;
         --dry-run)   DRY_RUN=1; shift ;;
+        --user)      USER_ENV=1; shift ;;
+        --remove)    REMOVE=1; shift ;;
         -h|--help)   usage ;;
         -*)
             error "$(t "不明なオプション: $1" "Unknown option: $1")"
@@ -196,6 +213,36 @@ while [[ $# -gt 0 ]]; do
             ;;
     esac
 done
+
+# ── --user: ユーザー環境(~/.claude)への導入。プロジェクトには触らず、ここで終わる ──
+if [[ $REMOVE -eq 1 && $USER_ENV -eq 0 ]]; then
+    error "$(t "--remove は --user と一緒に使ってください" "--remove works only with --user")"
+    exit 1
+fi
+if [[ $USER_ENV -eq 1 ]]; then
+    if [[ "$WITH" != "codex-delegate" || -n "$TARGET_DIR$AGENT$LINKS" || "$MODE" != "install" || $DRY_RUN -eq 1 || $PROFILE_SET -eq 1 ]]; then
+        error "$(t "--user は --with codex-delegate と(外すときは --remove も)だけ一緒に使えます。ターゲットやほかのオプションは付けません" \
+                   "--user takes only --with codex-delegate (plus --remove to uninstall), with no target directory or other options")"
+        exit 1
+    fi
+    if ! command -v python3 &>/dev/null; then
+        error "$(t "python3 がありません(3.9 以上が要ります)" "python3 is missing (3.9 or later is required)")"
+        exit 1
+    fi
+    USER_VERSION="$(tr -d '[:space:]' < "$SCRIPT_DIR/../VERSION" 2>/dev/null || true)"
+    ACTION="install"; if [[ $REMOVE -eq 1 ]]; then ACTION="remove"; fi
+    info "$(t "ユーザー環境" "User environment"): ${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+    python3 -B "$SCRIPT_DIR/.agents/skills/codex-delegate/scripts/user_install.py" "$ACTION" --mirror "$MIRROR_LANG" --version "${USER_VERSION:-unknown}" || exit 1
+    if [[ $REMOVE -eq 0 ]]; then
+        echo ""
+        echo "$(t "次のステップ(プラグインの導入は初回だけ):" "Next steps (install the plugin once):")"
+        echo "  /plugin marketplace add openai/codex-plugin-cc"
+        echo "  /plugin install codex@openai-codex"
+        echo "  /reload-plugins"
+        echo "  /codex-delegate on    $(t "# 使いたいリポジトリごとに" "# in each repository where you want it")"
+    fi
+    exit 0
+fi
 
 if [[ -z "$TARGET_DIR" ]]; then
     usage

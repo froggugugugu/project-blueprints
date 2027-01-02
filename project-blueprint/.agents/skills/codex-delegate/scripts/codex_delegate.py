@@ -16,6 +16,9 @@ on にしている間だけ、Claude がここを通して同じ処理を起こ�
   python3 D recover [--force]          # 途中で止まった書込みタスクを確認して片付ける
   python3 D run transfer | jobs | result [id] | cancel [id]
 
+ユーザー環境に入れたとき(setup.sh --user。D = ~/.claude/skills/codex-delegate/scripts/codex_delegate.py)は、作業中の
+git リポジトリを対象にし、モードの記録も ~/.claude/codex-delegate/ に置く。on / off はリポジトリごと。
+
 標準ライブラリだけで動く(Python 3.9 以上)。日英ミラーで同一のファイル。
 """
 
@@ -27,6 +30,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -35,7 +39,7 @@ import time
 from pathlib import Path
 
 PLUGIN = "codex@openai-codex"
-SELF = ".agents/skills/codex-delegate/scripts/codex_delegate.py"
+PROJECT_SELF = ".agents/skills/codex-delegate/scripts/codex_delegate.py"
 LEVELS = ("full", "review")
 EXIT_REFUSED = 2      # モードが off、または段階の外
 EXIT_PROTECTED = 3    # Codex が保護対象を変えた
@@ -43,10 +47,12 @@ EXIT_PROTECTED = 3    # Codex が保護対象を変えた
 # 書込みタスクの前後で比べるもの。プラグインは sandbox を明示して Codex を起動するため、権限プロファイル
 # (.codex/config.toml)が外れ、.claude/settings.json などへの書込が止まらない(codex-cli 0.180.0 で実測)
 PROTECTED = (
-    ".agents", ".codex", ".claude", "CLAUDE.md", "AGENTS.md", "REVIEW.md", "constitution.md",
+    ".agents", ".codex", ".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "REVIEW.md", "constitution.md",
     "project-config.md", ".mcp.json", "input/requirements",
 )
-# 比べないのはこの 2 か所だけ(ルートからの完全なパス)。名前だけで除くと .agents/hooks/node_modules/ などに置かれたものを見落とす
+# このうち、どの階層に置いてもエージェントが読むもの。macOS の既定では claude.md も CLAUDE.md として開けるので、小文字で比べる
+NESTED = {".agents", ".codex", ".claude", "claude.md", "claude.local.md", "agents.md", "agents.override.md", ".mcp.json"}
+# 比べないのはこの 2 か所だけ(.claude を置いたディレクトリからの完全なパス)。名前だけで除くと .agents/hooks/node_modules/ などに置かれたものを見落とす
 SKIP_PATHS = {".claude/worktrees", ".claude/agent-memory-local"}
 # --prompt-file で読んでよい場所と、その中でも送らない名前(.claude/settings.json の Read() deny と同じ対象)
 PROMPT_DIRS = ("testreport/codex-delegate", "output")
@@ -59,7 +65,39 @@ NON_SOURCE = re.compile(
 )
 
 
+def claude_home() -> Path:
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+
+
+def shell_path(path: Path) -> str:
+    """シェルに貼れる形。既定の ~/.claude なら ~ で書く(SKILL.md の allowed-tools と同じ文字列にする)。"""
+    try:
+        rel = path.relative_to(Path.home() / ".claude").as_posix()
+        return "~/.claude/" + shlex.quote(rel)
+    except ValueError:
+        return shlex.quote(str(path))
+
+
+SKILL_DIR = Path(__file__).resolve().parents[1]
+# ユーザー環境(~/.claude/skills/)に入れたものか。プロジェクトに入れたものは .agents/skills/ にある
+USER = SKILL_DIR == (claude_home() / "skills" / "codex-delegate").resolve()
+SELF = shell_path(claude_home() / "skills" / "codex-delegate" / "scripts" / "codex_delegate.py") if USER else PROJECT_SELF
+
+
+def git_top(path: Path) -> Path | None:
+    try:
+        r = subprocess.run(["git", "-C", str(path), "rev-parse", "--show-toplevel"], stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return Path(r.stdout.rstrip("\n")).resolve() if r.returncode == 0 and r.stdout.strip() else None
+
+
 def project_dir() -> Path:
+    if USER:
+        # フックと Bash で同じ答えになるよう、環境変数ではなく今いるディレクトリから決める
+        cwd = Path.cwd().resolve()
+        return git_top(cwd) or cwd
     env = os.environ.get("BLUEPRINT_PROJECT_DIR") or os.environ.get("CLAUDE_PROJECT_DIR")
     if env:
         return Path(env).resolve()
@@ -68,13 +106,16 @@ def project_dir() -> Path:
 
 
 ROOT = project_dir()
-STATE = ROOT / "testreport" / "codex-delegate"
+ROOT_KEY = hashlib.sha256(str(ROOT).encode()).hexdigest()[:16]
+PROJECT_STATE = ROOT / "testreport" / "codex-delegate"
+# ユーザー環境ではリポジトリの中を状態として読まない(clone したものに on の記録が入っていても on にならない)
+STATE = claude_home() / "codex-delegate" / ROOT_KEY if USER else PROJECT_STATE
 STATE_FILE = STATE / "state.json"
 RUNS = STATE / "runs.jsonl"
 
 
 def is_ja() -> bool:
-    manifest = ROOT / ".agents" / "blueprint-manifest.txt"
+    manifest = SKILL_DIR / "blueprint-manifest.txt" if USER else ROOT / ".agents" / "blueprint-manifest.txt"
     if manifest.is_file():
         m = re.search(r"^# mirror: (\w+)", manifest.read_text(encoding="utf-8", errors="replace"), re.M)
         if m:
@@ -117,9 +158,9 @@ def rules(lv: str) -> str:
         lines += [
             t(f"- 仕様と完了条件が決まっている実装・修正・テスト追加: `{d} task --write \"<依頼>\"`",
               f"- Implementation, fixes and tests whose spec and done criteria are settled: `{d} task --write \"<request>\"`"),
-            t("  依頼文には目的・対象ファイル・完了条件・検証コマンドを書く(Codex はこの会話を知らない)。"
+            t("  依頼文には目的・対象ファイル・完了条件・検証コマンドを書く(Codex はこの会話を知らない)。長い依頼は `--prompt-file -` で標準入力から渡す。"
               "書込みタスクは 1 本ずつ。走っている間は作業ツリーを編集しない",
-              "  State the goal, target files, done criteria and verification command (Codex has not seen this conversation). "
+              "  State the goal, target files, done criteria and verification command (Codex has not seen this conversation). Pass long requests on standard input with `--prompt-file -`. "
               "One write task at a time; do not edit the working tree while it runs"),
         ]
     else:
@@ -139,13 +180,9 @@ def rules(lv: str) -> str:
 
 
 # ── プラグインの場所と準備状況 ───────────────────────────────
-def claude_home() -> Path:
-    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-
-
 def pending_file() -> Path:
     """書込みタスクの開始前の状態。Codex が書き換えられないよう、作業ツリーの外(~/.claude/codex-delegate/)に置く。"""
-    return claude_home() / "codex-delegate" / (hashlib.sha256(str(ROOT).encode()).hexdigest()[:16] + ".json")
+    return claude_home() / "codex-delegate" / (ROOT_KEY + ".json")
 
 
 def find_companion() -> Path | None:
@@ -172,6 +209,13 @@ def find_companion() -> Path | None:
 def readiness() -> list[str]:
     """足りないものと直し方。空なら準備完了。"""
     problems = []
+    if USER:
+        home = claude_home().resolve()
+        if git_top(ROOT) is None:
+            problems.append(t("git リポジトリの中ではありません: ", "Not inside a git repository: ") + str(ROOT))
+        elif ROOT == home or ROOT in home.parents or home in ROOT.parents:
+            problems.append(t("Claude Code の設定(~/.claude)を含むリポジトリでは使えません: ",
+                              "Not available in a repository that contains the Claude Code settings (~/.claude): ") + str(ROOT))
     if not shutil.which("node"):
         problems.append(t("node がありません(18.18 以上を入れる)", "node is missing (install 18.18 or later)"))
     if find_companion() is None:
@@ -204,18 +248,29 @@ def digest(path: Path) -> str:
         return "unreadable"
 
 
+def protected_tops() -> list[Path]:
+    """比べる対象。ルート直下の PROTECTED と、下の階層にあるエージェントの設定(モノレポの packages/a/.claude など)。"""
+    tops = [ROOT / rel for rel in PROTECTED]
+    for base, dirs, files in os.walk(ROOT):
+        here = Path(base)
+        if here != ROOT:
+            tops += [here / n for n in dirs + files if n.lower() in NESTED]
+        # 見つけた設定の中は protected_snapshot が見る。node_modules の中も名前だけは探す(Claude はそこの CLAUDE.md も読む)
+        dirs[:] = [d for d in dirs if d.lower() not in NESTED and d != ".git"]
+    return tops
+
+
 def protected_snapshot() -> dict[str, str]:
     snap: dict[str, str] = {}
-    for rel in PROTECTED:
-        top = ROOT / rel
+    for top in protected_tops():
         if top.is_file() or top.is_symlink():
-            snap[rel] = digest(top)
+            snap[top.relative_to(ROOT).as_posix()] = digest(top)
         elif top.is_dir():
             for base, dirs, files in os.walk(top):
                 # ディレクトリへのリンク(.claude/skills/<名前>)は中へ入らず、リンク先だけを比べる
                 links = [d for d in dirs if (Path(base) / d).is_symlink()]
                 dirs[:] = [d for d in dirs if d not in links
-                           and (Path(base) / d).relative_to(ROOT).as_posix() not in SKIP_PATHS]
+                           and f"{top.name}/{(Path(base) / d).relative_to(top).as_posix()}" not in SKIP_PATHS]
                 for name in files + links:
                     p = Path(base) / name
                     snap[p.relative_to(ROOT).as_posix()] = digest(p)
@@ -492,6 +547,8 @@ def prompt_from_file(name: str) -> str | None:
 
 def mark_edit() -> None:
     """Codex の編集を verify-gate.sh に伝える(フックは Claude の Edit / Write しか見ていない)。"""
+    if USER and not (ROOT / ".agents" / "hooks" / "verify-gate.sh").is_file():
+        return   # 読み手のフックが無いリポジトリにはファイルを作らない
     sid = os.environ.get("CODEX_COMPANION_SESSION_ID", "")[:16]
     if not re.fullmatch(r"[A-Za-z0-9_-]+", sid):
         return
@@ -506,13 +563,13 @@ def mark_edit() -> None:
 # ── Codex の呼び出し ─────────────────────────────────────────
 def task_prompt(text: str, write: bool) -> str:
     head = [
-        t("Claude Code から委譲された作業です。AGENTS.md の規則に従ってください。",
-          "This work is delegated from Claude Code. Follow the rules in AGENTS.md."),
+        t("Claude Code から委譲された作業です。AGENTS.md があれば、その規則に従ってください。",
+          "This work is delegated from Claude Code. Follow the rules in AGENTS.md if there is one."),
         t("- .env・秘密鍵・認証情報のファイルは読まない", "- Do not read .env, private keys or credential files"),
     ]
     if write:
         head += [
-            t("- 変更しない: ", "- Do not change: ") + ", ".join(PROTECTED),
+            t("- 変更しない(下の階層にある同じ名前のものも): ", "- Do not change (including the same names in subdirectories): ") + ", ".join(PROTECTED),
             t("- git commit / push はしない。依頼の範囲だけを変更する", "- Do not git commit or push. Change only what the request covers"),
             t("- 最後に、変更したファイル・実行した検証コマンドと結果・残った問題を書く",
               "- End with the files changed, the verification commands run with their results, and open problems"),
@@ -573,13 +630,13 @@ def cmd_run(a: argparse.Namespace) -> int:
         text = " ".join(a.prompt).strip()
         if a.prompt_file:
             try:
-                loaded = prompt_from_file(a.prompt_file)
+                loaded = sys.stdin.read().strip() if a.prompt_file == "-" else prompt_from_file(a.prompt_file)
             except (OSError, UnicodeDecodeError) as e:
                 print(f"--prompt-file: {e}", file=sys.stderr)
                 return 1
             if loaded is None:
-                print(t("--prompt-file に使えるのは次の配下のファイルだけです(秘密情報の名前は不可): ",
-                        "--prompt-file accepts only files under these directories (and no secret file names): ")
+                print(t("--prompt-file に使えるのは標準入力(-)か、次の配下のファイルだけです(秘密情報の名前は不可): ",
+                        "--prompt-file accepts only standard input (-) or files under these directories (and no secret file names): ")
                       + ", ".join(PROMPT_DIRS), file=sys.stderr)
                 return EXIT_REFUSED
             text = loaded
@@ -672,6 +729,14 @@ def cmd_recover(a: argparse.Namespace) -> int:
 
 
 # ── モードの切り替え ─────────────────────────────────────────
+def clear_project_state() -> None:
+    """同じ名前の skill は、ユーザー環境のものがプロジェクトのものより優先される。切り替えの記録が 2 か所に残って
+    off が効かなくならないよう、プロジェクト側の on を消す(リンクの先には触らない)。"""
+    f = PROJECT_STATE / "state.json"
+    if USER and (ROOT / PROJECT_SELF).is_file() and f.is_file() and f.resolve() == f:
+        f.unlink()
+
+
 def cmd_on(a: argparse.Namespace) -> int:
     problems = readiness()
     if problems:
@@ -679,6 +744,7 @@ def cmd_on(a: argparse.Namespace) -> int:
         for p in problems:
             print("NG: " + p)
         return 1
+    clear_project_state()
     STATE.mkdir(parents=True, exist_ok=True)
     STATE_FILE.write_text(json.dumps({"level": a.level}) + "\n", encoding="utf-8")
     print(rules(a.level))
@@ -686,6 +752,7 @@ def cmd_on(a: argparse.Namespace) -> int:
 
 
 def cmd_off(_: argparse.Namespace) -> int:
+    clear_project_state()
     if STATE_FILE.exists():
         STATE_FILE.unlink()
     print(t("Codex 委譲モード: off。以後は Claude が自分で行う。走っているジョブは止めていない(run jobs / run cancel)。",
@@ -714,6 +781,8 @@ def recent_runs(days: int = 7) -> dict[str, int]:
 def cmd_status(_: argparse.Namespace) -> int:
     lv = level()
     print(t("モード: ", "Mode: ") + (f"on ({lv})" if lv else "off"))
+    if USER:
+        print(t("対象のリポジトリ: ", "Repository: ") + str(ROOT))
     problems = readiness()
     for p in problems:
         print("NG: " + p)

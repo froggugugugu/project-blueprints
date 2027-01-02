@@ -11,7 +11,14 @@ disable-model-invocation: true
 # Codex Delegate — a mode that routes work to Codex
 
 While it is on, Claude hands reviews, investigation and (at level `full`) implementation to the Codex CLI without being asked each time.
-The mode is kept in `testreport/codex-delegate/state.json`, and the SessionStart hook announces the rules in later sessions too.
+The mode carries over to later sessions, where the SessionStart hook announces the rules. On / off is per repository.
+
+| Installed in | Applies to | Mode record |
+| ------------ | ---------- | ----------- |
+| A project (`setup.sh <dir> --with codex-delegate`) | That project | `testreport/codex-delegate/` |
+| The user environment (`setup.sh --user --with codex-delegate`) | The git repository you are in | `~/.claude/codex-delegate/` (nothing is created in the repository) |
+
+When both are installed, the user environment's copy runs (Claude Code prefers personal skills).
 
 Calls go through OpenAI's official plugin [codex-plugin-cc](https://github.com/openai/codex-plugin-cc). Except for `/codex:rescue` and `/codex:setup`,
 its commands run only when the user types them. Turning this mode on is the user's permission for Claude to start them.
@@ -45,7 +52,7 @@ Once `on` prints the rules, follow them in this session right away. If it prints
 | -------------------------- | ----------------------------- |
 | `/codex:review` | `python3 $D run review [--base <ref>]` |
 | `/codex:adversarial-review` | `python3 $D run adversarial-review [--base <ref>] "<focus>"` |
-| `/codex:rescue` | `python3 $D run task [--write] [--resume] "<request>"` (for a long request, write it under `testreport/codex-delegate/` or `output/` and pass `--prompt-file <path>`) |
+| `/codex:rescue` | `python3 $D run task [--write] [--resume] "<request>"` (for a long request, pass it on standard input with `--prompt-file -`, or write it under `testreport/codex-delegate/` or `output/` and pass `--prompt-file <path>`) |
 | `/codex:transfer` | `python3 $D run transfer`, only when the user says they want to continue in Codex |
 | `/codex:status` `/codex:result` `/codex:cancel` | `python3 $D run jobs` / `run result [id]` / `run cancel [id]` |
 
@@ -69,4 +76,4 @@ Job records are shared, so a job started either way shows up in both.
 4. Running jobs stop when the Claude Code session ends. To stop a write task midway, stop the Bash call that started it.
    `/codex:cancel` and `run cancel` only stop Codex's turn; shell commands it already started keep running (measured with codex-cli 0.180.0). For a write task, the script that started it cleans them up
 5. This mode leaves the plugin's review gate (`/codex:setup --enable-review-gate`) off: it runs Codex after every response and drains the limits quickly
-6. The `minimal` profile has no SessionStart hook. Run `/codex-delegate on` in each session
+6. When installed in a project, the `minimal` profile has no SessionStart hook. Run `/codex-delegate on` in each session
