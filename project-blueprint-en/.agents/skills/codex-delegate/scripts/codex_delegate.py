@@ -50,8 +50,8 @@ PROTECTED = (
     ".agents", ".codex", ".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", "REVIEW.md", "constitution.md",
     "project-config.md", ".mcp.json", "input/requirements",
 )
-# このうち、どの階層に置いてもエージェントが読むもの
-NESTED = {".agents", ".codex", ".claude", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "AGENTS.override.md", ".mcp.json"}
+# このうち、どの階層に置いてもエージェントが読むもの。macOS の既定では claude.md も CLAUDE.md として開けるので、小文字で比べる
+NESTED = {".agents", ".codex", ".claude", "claude.md", "claude.local.md", "agents.md", "agents.override.md", ".mcp.json"}
 # 比べないのはこの 2 か所だけ(.claude を置いたディレクトリからの完全なパス)。名前だけで除くと .agents/hooks/node_modules/ などに置かれたものを見落とす
 SKIP_PATHS = {".claude/worktrees", ".claude/agent-memory-local"}
 # --prompt-file で読んでよい場所と、その中でも送らない名前(.claude/settings.json の Read() deny と同じ対象)
@@ -254,9 +254,9 @@ def protected_tops() -> list[Path]:
     for base, dirs, files in os.walk(ROOT):
         here = Path(base)
         if here != ROOT:
-            tops += [here / n for n in dirs + files if n in NESTED]
-        # 見つけた設定の中は protected_snapshot が見る。.git と依存パッケージの中は探さない
-        dirs[:] = [d for d in dirs if d not in NESTED and d not in (".git", "node_modules")]
+            tops += [here / n for n in dirs + files if n.lower() in NESTED]
+        # 見つけた設定の中は protected_snapshot が見る。node_modules の中も名前だけは探す(Claude はそこの CLAUDE.md も読む)
+        dirs[:] = [d for d in dirs if d.lower() not in NESTED and d != ".git"]
     return tops
 
 

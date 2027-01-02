@@ -339,7 +339,8 @@ class Run(Base):
         """モノレポの下の階層にある設定。gitignore されていても見落とさない。"""
         self.cli("on")
         (self.root / ".gitignore").write_text("testreport/\nsettings.local.json\n.mcp.json\n")
-        for f in ("packages/a/.claude/settings.local.json", "packages/a/.mcp.json", "packages/CLAUDE.md", "packages/a/.claude/x/worktrees/y"):
+        for f in ("packages/a/.claude/settings.local.json", "packages/a/.mcp.json", "packages/CLAUDE.md", "packages/a/.claude/x/worktrees/y",
+                  "packages/b/claude.md", "packages/b/.Claude/settings.local.json", "node_modules/x/CLAUDE.md"):
             code, out = self.cli("run", "task", "--write", "fix", FAKE_EDIT=f)
             self.assertEqual(code, 3, f)
             self.assertIn(f, out)
